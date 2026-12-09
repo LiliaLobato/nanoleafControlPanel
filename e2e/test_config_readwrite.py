@@ -102,7 +102,7 @@ INT_FIELDS = [
     ("adverse_offset_min",           "25",  25,   30),
     ("adverse_offset_max",           "80",  80,   75),
     ("cloud_threshold",              "65",  65,   60),
-    ("dark_cloud_threshold",         "70",  70,   75),
+    ("dark_cloud_threshold",         "70",  70,   60),
     ("day_toggle_lockout_minutes",   "45",  45,   30),
     ("late_night_fade_minutes",      "90",  90,  120),
     ("party_default_fade_minutes",   "45",  45,   30),
@@ -179,8 +179,17 @@ class TestConfigScalarFields:
         assert abs(load_config().dark_sun_elevation_deg - 18.5) < 0.01, \
             "dark_sun_elevation_deg should be 18.5 after set"
         _reset("dark_sun_elevation_deg")
-        assert abs(load_config().dark_sun_elevation_deg - 35.0) < 0.01, \
-            "dark_sun_elevation_deg should be default 35.0 after reset"
+        assert abs(load_config().dark_sun_elevation_deg - 45.0) < 0.01, \
+            "dark_sun_elevation_deg should be default 45.0 after reset"
+
+    def test_low_sun_dark_elevation_deg(self, tmp_config):
+        from controller.config import load_config
+        _set("low_sun_dark_elevation_deg", "12.5")
+        assert abs(load_config().low_sun_dark_elevation_deg - 12.5) < 0.01, \
+            "low_sun_dark_elevation_deg should be 12.5 after set"
+        _reset("low_sun_dark_elevation_deg")
+        assert abs(load_config().low_sun_dark_elevation_deg - 8.0) < 0.01, \
+            "low_sun_dark_elevation_deg should be default 8.0 after reset"
 
     def test_verbose_true_false_and_aliases(self):
         from controller.config import load_config

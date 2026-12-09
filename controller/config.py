@@ -76,8 +76,14 @@ class Config:
     cloud_threshold: int = 60
 
     # --- Darkness detection ---
-    dark_sun_elevation_deg: float = 35.0
-    dark_cloud_threshold: int = 75
+    # The daytime "is it dark?" test (weather.is_dark_outside) has two independent triggers:
+    #  1. low_sun_dark_elevation_deg: the sun is at/near the horizon, so it is dim indoors
+    #     regardless of the sky. This also covers night (elevation < 0).
+    #  2. dark_sun_elevation_deg + dark_cloud_threshold: the sun is still up but low, under a
+    #     genuinely adverse/overcast sky with cloud cover above the threshold.
+    low_sun_dark_elevation_deg: float = 8.0
+    dark_sun_elevation_deg: float = 45.0
+    dark_cloud_threshold: int = 60
 
     # --- Oscillation protection ---
     day_toggle_lockout_minutes: int = 30
@@ -106,7 +112,7 @@ class Config:
     # Flicker budget: sparkle dims panels whose saturation-aware flicker_load
     # exceeds (threshold-5)/100 (onset ~0.5: pure R/G/B flicker at bri ~50, white
     # at ~30). A HIGHER threshold dims on fewer colours.
-    current_guard_threshold: int = 50
+    current_guard_threshold: int = 70
     # Max panels the effect dims (light scatter). Hardware review: ~10/51 dimmed
     # holds brightness/saturation with acceptable flicker; more looks over-scattered.
     sparkle_max_dim_panels: int = 10
@@ -143,7 +149,7 @@ SUNRISE_END_PROFILE = LightProfile(mode="hsb", hue=40, saturation=20, brightness
 MORNING_PROFILE = LightProfile(mode="ct", color_temp=6000, brightness=90)
 
 # Daytime-on (used when outside is dark): warm orange-red, soft
-DAYTIME_ON_PROFILE = LightProfile(mode="hsb", hue=15, saturation=80, brightness=90)
+DAYTIME_ON_PROFILE = LightProfile(mode="hsb", hue=15, saturation=70, brightness=90)
 
 # Night: deep red, cozy, dim
 NIGHT_PROFILE = LightProfile(mode="hsb", hue=8, saturation=90, brightness=60)

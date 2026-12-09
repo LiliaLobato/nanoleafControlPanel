@@ -76,3 +76,21 @@ class TestIsDarkOutside:
             f"(winter noon, low elevation, 95% clouds, adverse), "
             f"but got False; all three dark conditions are met."
         )
+
+    def test_low_sun_clear_is_dark(self, clear):
+        """Clear sky but sun near the horizon → dark via the low-sun trigger alone.
+
+        No clouds and no adverse conditions, so only the low-sun branch can fire.
+        Winter noon elevation is low; a 20 deg low-sun threshold makes it count
+        as dim indoors regardless of the sky.
+        """
+        result = clear.is_dark_outside(
+            dark_elevation_deg=20.0,
+            dark_cloud_threshold=75,
+            low_sun_elevation_deg=20.0,
+            at=WINTER_NOON_UTC,
+        )
+        assert result is True, (
+            "Expected is_dark_outside() to be True on a clear low-sun day when elevation "
+            "is below the low-sun threshold, even with no clouds or adverse conditions."
+        )

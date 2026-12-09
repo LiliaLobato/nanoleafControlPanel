@@ -190,17 +190,22 @@ class OpenWeatherLight:
         self,
         dark_elevation_deg: float = 20.0,
         dark_cloud_threshold: int = 75,
+        low_sun_elevation_deg: float = 8.0,
         at: Optional[datetime] = None,
     ) -> bool:
         """True if conditions indicate darkness outside.
 
-        Dark if:
-        - Sun elevation < 0 (below horizon), OR
-        - Sun elevation < dark_elevation_deg AND adverse conditions AND clouds > dark_cloud_threshold
+        Dark if either trigger holds:
+        - Sun elevation < low_sun_elevation_deg: the sun is at or near the horizon,
+          so it is dim indoors regardless of the sky. This also covers night
+          (elevation < 0), since any negative elevation is below the threshold. OR
+        - Sun elevation < dark_elevation_deg AND adverse conditions AND
+          clouds > dark_cloud_threshold: the sun is still up but low, under a
+          genuinely overcast or adverse sky.
         """
         elevation = self.get_sun_elevation(at=at)
 
-        if elevation < 0:
+        if elevation < low_sun_elevation_deg:
             return True
 
         if elevation < dark_elevation_deg and self.has_adverse_conditions() and self.weather.clouds > dark_cloud_threshold:

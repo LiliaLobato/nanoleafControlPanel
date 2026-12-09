@@ -9,7 +9,7 @@ What IS tested here (no other test covers this end-to-end):
   - All 7 phases appear; power=correct for every one of the 720 ticks
   - Phase transitions verified through run() + last_applied, not calculate_phase()
   - Morning ramp brightness is strictly non-decreasing tick-by-tick (5→55)
-  - Evening ramp holds exact DAYTIME_ON profile (hue=15, sat=80, bri=33) every tick
+  - Evening ramp holds exact DAYTIME_ON profile (hue=15, sat=70, bri=90) every tick
   - Night ramp brightness trends down from 33 to ~20 (DAYTIME_ON → NIGHT)
   - Hard cutoff ramp fades brightness ~20→~0 with power=True; lamp turns OFF at 23:00
   - get_weather is called on every cron tick (controller always has current weather)
@@ -22,8 +22,8 @@ Profile constants (defaults, no config overrides):
   SUNRISE_START  HSB  hue=20  sat=70  bri=5
   SUNRISE_END    HSB  hue=40  sat=20  bri=50
   MORNING        CT   ct=6000         bri=55
-  DAYTIME_ON     HSB  hue=15  sat=80  bri=33
-  NIGHT          HSB  hue=8   sat=90  bri=20
+  DAYTIME_ON     HSB  hue=15  sat=70  bri=90
+  NIGHT          HSB  hue=8   sat=90  bri=60
 
 Phase timeline with sunrise=06:00, sunset=20:00, clear sky:
   pre_morning      [00:00, 06:00)  lamp OFF
@@ -86,8 +86,16 @@ def fixed_weather():
 
     No adverse conditions → adjusted_sunset == raw sunset (20:00).
     All phase transitions depend only on wall-clock time.
+
+    Sun elevation is pinned to 30° (sun well up, clear sky) so the clear-day
+    simulation is deterministic regardless of the real calendar date:
+    is_dark_outside() is always False here (elevation above the low-sun
+    threshold and the sky not adverse), so the only lights-on phases are the
+    time-based ramps.
     """
-    return _make_weather("clear.json")
+    w = _make_weather("clear.json")
+    w.get_sun_elevation = lambda at=None: 30.0
+    return w
 
 
 @pytest.fixture
@@ -242,7 +250,7 @@ class TestDaySimulation:
             f"Ramp should end bright (MORNING bri=55), got {brightnesses[-1]}"
 
     def test_evening_ramp_holds_daytime_on_profile(self, monkeypatch, mock_lamp, fixed_weather):
-        """All 30 ticks in evening_ramp: ON with exact DAYTIME_ON values (hue=15, sat=80, bri=70)."""
+        """All 30 ticks in evening_ramp: ON with exact DAYTIME_ON values (hue=15, sat=70, bri=90)."""
         import controller.state as state_mod
         ctrl = _wire(monkeypatch, mock_lamp, fixed_weather)
 
@@ -254,13 +262,13 @@ class TestDaySimulation:
                 f"At {tick.strftime('%H:%M')} lamp should be ON during evening_ramp"
             assert p["hue"] == 15, \
                 f"At {tick.strftime('%H:%M')} hue={p['hue']}, expected 15 (DAYTIME_ON)"
-            assert p["saturation"] == 80, \
-                f"At {tick.strftime('%H:%M')} sat={p['saturation']}, expected 80"
-            assert p["brightness"] == 70, \
-                f"At {tick.strftime('%H:%M')} bri={p['brightness']}, expected 70"
+            assert p["saturation"] == 70, \
+                f"At {tick.strftime('%H:%M')} sat={p['saturation']}, expected 70"
+            assert p["brightness"] == 90, \
+                f"At {tick.strftime('%H:%M')} bri={p['brightness']}, expected 90"
 
     def test_night_ramp_brightness_decreases(self, monkeypatch, mock_lamp, fixed_weather):
-        """Brightness ramps down from DAYTIME_ON (70) to NIGHT (50) during 21:00→21:58."""
+        """Brightness ramps down from DAYTIME_ON (90) to NIGHT (60) during 21:00→21:58."""
         ctrl = _wire(monkeypatch, mock_lamp, fixed_weather)
 
         # Turn lamp on via evening_ramp so it's already ON when night_ramp starts.
@@ -271,11 +279,11 @@ class TestDaySimulation:
             ctrl.run(now=tick)
             brightnesses.append(mock_lamp.get_full_state()["brightness"])
 
-        assert brightnesses[0] == 70, \
-            f"Night ramp should start at DAYTIME_ON brightness (70), got {brightnesses[0]}"
-        # 21:58 is just before night_full (22:00), so brightness is ~NIGHT (50) ±1.
-        assert abs(brightnesses[-1] - 50) <= 1, \
-            f"Night ramp should end near NIGHT brightness (50), got {brightnesses[-1]}"
+        assert brightnesses[0] == 90, \
+            f"Night ramp should start at DAYTIME_ON brightness (90), got {brightnesses[0]}"
+        # 21:58 is just before night_full (22:00), so brightness is ~NIGHT (60) ±1.
+        assert abs(brightnesses[-1] - 60) <= 1, \
+            f"Night ramp should end near NIGHT brightness (60), got {brightnesses[-1]}"
 
         increases = [
             (i, brightnesses[i], brightnesses[i + 1])
@@ -310,8 +318,8 @@ class TestDaySimulation:
                 f"At {tick.strftime('%H:%M')} power should be True during hard_cutoff_ramp"
             brightnesses.append(mock_lamp.get_full_state()["brightness"])
 
-        assert brightnesses[0] == 50, \
-            f"Hard cutoff should start at NIGHT brightness (50), got {brightnesses[0]}"
+        assert brightnesses[0] == 60, \
+            f"Hard cutoff should start at NIGHT brightness (60), got {brightnesses[0]}"
         assert brightnesses[-1] <= 2, \
             f"Hard cutoff should end near 0 brightness, got {brightnesses[-1]}"
 
