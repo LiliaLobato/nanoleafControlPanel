@@ -175,5 +175,8 @@ def evaluate_day_darkness(
         logger.debug("evaluate_day_darkness: no weather data — assuming light outside (lamp stays off)")
         return False
     return weather.is_dark_outside(
-        config.dark_sun_elevation_deg, config.dark_cloud_threshold, at=now
+        config.dark_sun_elevation_deg,
+        config.dark_cloud_threshold,
+        config.low_sun_dark_elevation_deg,
+        at=now,
     )

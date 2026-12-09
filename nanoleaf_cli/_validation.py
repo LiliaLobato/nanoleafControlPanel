@@ -177,6 +177,7 @@ _CONFIG_FIELD_VALIDATORS: dict[str, Callable[[str], Any]] = {
     "adverse_offset_max":         validate_positive_int,
     "cloud_threshold":            _int_range(0, 100, "cloud_threshold"),
     # Darkness detection
+    "low_sun_dark_elevation_deg": validate_sun_elevation,
     "dark_sun_elevation_deg":     validate_sun_elevation,
     "dark_cloud_threshold":       _int_range(0, 100, "dark_cloud_threshold"),
     # Oscillation
