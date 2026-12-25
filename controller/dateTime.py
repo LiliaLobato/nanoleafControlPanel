@@ -12,6 +12,42 @@ def parse_time(value: str) -> time:
     return datetime.strptime(value, "%H:%M").time()
 
 
+def parse_month_day(value: str) -> tuple[int, int]:
+    """Parse a 'MM-DD' string into a (month, day) tuple.
+
+    Validates the calendar month/day (e.g. rejects 13-01 or 02-30). The year is
+    irrelevant for season boundaries, so Feb 29 is accepted (leap-safe).
+    """
+    # 2020 is a leap year, so 02-29 validates; raises ValueError on a bad date.
+    dt = datetime.strptime(f"2020-{value}", "%Y-%m-%d")
+    return dt.month, dt.day
+
+
+def current_season(now: datetime, config: Any) -> str:
+    """Return the active season ("winter" or "summer") for the given date.
+
+    Winter is the gray season, a range that WRAPS the year end
+    (e.g. 10-01 .. 03-31). A date counts as winter when it is on/after
+    season_winter_start OR on/before season_winter_end; everything else is
+    summer. A non-wrapping range (start <= end) is also handled.
+    """
+    start = parse_month_day(config.season_winter_start)
+    end = parse_month_day(config.season_winter_end)
+    today = (now.month, now.day)
+    if start <= end:
+        is_winter = start <= today <= end
+    else:  # wraps around year end (Oct -> Mar)
+        is_winter = today >= start or today <= end
+    return "winter" if is_winter else "summer"
+
+
+def season_dark_lux_setpoint(now: datetime, config: Any) -> float:
+    """Return the dim-illuminance setpoint for the current season."""
+    if current_season(now, config) == "winter":
+        return config.winter_dark_lux_setpoint
+    return config.summer_dark_lux_setpoint
+
+
 def parse_iso(s: str) -> datetime:
     """Parse an ISO 8601 datetime string, always returning a timezone-aware datetime.
 

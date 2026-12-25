@@ -28,15 +28,16 @@ def _julian_date(dt_utc: datetime) -> float:
     return int(365.25 * (y + 4716)) + int(30.6001 * (m + 1)) + d + b - 1524.5
 
 
-def get_sun_elevation(
+def _solar_intermediates(
     latitude: float,
     longitude: float,
     at: Optional[datetime] = None,
-) -> float:
-    """Sun elevation angle in degrees at the given time (or now).
+) -> tuple[float, float, float]:
+    """Shared NOAA solar-position intermediates for a lat/lon/time.
 
-    Pure math from lat/lon/UTC datetime, no API call.
-    Uses the NOAA solar position algorithm.
+    Returns ``(declination, hour_angle, elevation)`` all in degrees. Performs the
+    input validation and tz-aware/naive handling common to both
+    :func:`get_sun_elevation` and :func:`get_sun_azimuth`.
 
     Parameters
     ----------
@@ -125,4 +126,54 @@ def get_sun_elevation(
         )
     )
 
+    return declination, hour_angle, elevation
+
+
+def get_sun_elevation(
+    latitude: float,
+    longitude: float,
+    at: Optional[datetime] = None,
+) -> float:
+    """Sun elevation angle in degrees at the given time (or now).
+
+    Pure math from lat/lon/UTC datetime, no API call.
+    Uses the NOAA solar position algorithm.
+
+    Parameters
+    ----------
+    latitude : float
+        Geographic latitude in decimal degrees.
+    longitude : float
+        Geographic longitude in decimal degrees.
+    at : datetime, optional
+        Timezone-aware datetime to evaluate. Defaults to the current UTC time.
+        Raises ValueError if a naive datetime is provided.
+    """
+    _declination, _hour_angle, elevation = _solar_intermediates(latitude, longitude, at=at)
     return elevation
+
+
+def get_sun_azimuth(
+    latitude: float,
+    longitude: float,
+    at: Optional[datetime] = None,
+) -> float:
+    """Sun azimuth in degrees clockwise from true North (0=N, 90=E, 180=S, 270=W).
+
+    Pure math from lat/lon/UTC datetime, no API call. Reuses the same NOAA
+    intermediates (declination, hour angle, elevation) as get_sun_elevation.
+
+    Parameters mirror get_sun_elevation; input validation and the tz-aware/naive
+    handling are identical (shared via _solar_intermediates).
+    """
+    declination, hour_angle, elevation = _solar_intermediates(latitude, longitude, at=at)
+
+    er = math.radians(elevation)
+    dr = math.radians(declination)
+    latr = math.radians(latitude)
+    caz = (math.sin(dr) - math.sin(er) * math.sin(latr)) / (math.cos(er) * math.cos(latr))
+    caz = max(-1.0, min(1.0, caz))
+    az = math.degrees(math.acos(caz))
+    if hour_angle > 0:  # afternoon
+        az = 360.0 - az
+    return az

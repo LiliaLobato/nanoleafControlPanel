@@ -7,6 +7,7 @@ and darkness evaluation. Designed to be imported without side effects;
 all test/demo code is behind if __name__ == "__main__".
 """
 
+import math
 import os
 from datetime import datetime, timedelta, timezone as dt_timezone
 from typing import Any, Optional
@@ -15,6 +16,7 @@ import requests
 from dotenv import load_dotenv
 
 from weather.noaa_solar import get_sun_elevation as _noaa_elevation
+from weather.noaa_solar import get_sun_azimuth as _noaa_azimuth
 
 
 # Condition codes that indicate reduced outdoor light
@@ -30,6 +32,70 @@ _ADVERSE_CODE_RANGES = [
     (700, 799),  # Atmosphere (fog, mist, haze, smoke, etc.)
 ]
 _ADVERSE_CLOUD_CODES = {803, 804}  # broken clouds, overcast
+
+
+def estimate_window_illuminance(
+    elevation_deg: float,
+    azimuth_deg: float,
+    clouds_pct: float,
+    adverse: bool,
+    window_az: float,
+    obstruction_deg: float,
+) -> float:
+    """Estimate the illuminance (lux) the window actually receives.
+
+    Physically-structured but approximate model. It splits clear-sky global
+    horizontal illuminance into a beam (direct) and a diffuse (skylight)
+    component, then projects each onto a vertical window of a given orientation,
+    accounting for the obstruction (buildings) in front of it. The coefficients
+    are the agreed starting point; the model is deterministic (no randomness).
+
+    Parameters
+    ----------
+    elevation_deg : float
+        Sun elevation angle in degrees (<=0 means below the horizon -> 0 lux).
+    azimuth_deg : float
+        Sun azimuth in degrees clockwise from true North.
+    clouds_pct : float
+        Cloud cover percentage 0-100.
+    adverse : bool
+        Whether the condition code implies rain/snow/fog (further dims light).
+    window_az : float
+        Direction the window glass faces, degrees from North.
+    obstruction_deg : float
+        Elevation angle below which the window's view is blocked.
+    """
+    if elevation_deg <= 0:
+        return 0.0
+    elev = math.radians(elevation_deg)
+    # 1. Clear-sky global horizontal illuminance (lux)
+    E_ghi = 128000.0 * math.sin(elev)
+    # 2. Cloud / condition attenuation (overcast cuts ~75%, clear ~0%)
+    c = max(0.0, min(1.0, clouds_pct / 100.0))
+    atten = 1.0 - 0.75 * (c ** 2)
+    if adverse:
+        atten *= 0.6  # rain/snow/fog condition codes further cut light
+    E_ghi *= atten
+    # 3. Diffuse fraction rises as the sun gets lower and the sky cloudier
+    df = max(0.0, min(1.0, 0.15 + 0.85 * c + 0.4 * max(0.0, (20.0 - elevation_deg)) / 20.0))
+    df = min(df, 1.0)
+    E_dir_h = E_ghi * (1.0 - df)  # beam on horizontal
+    E_dif_h = E_ghi * df          # diffuse on horizontal
+    # 4. DIRECT term reaches the window only if the sun is in front of it AND
+    #    above the obstruction.
+    az_diff = abs(((azimuth_deg - window_az + 180) % 360) - 180)  # 0..180
+    if az_diff < 85.0 and elevation_deg > obstruction_deg:
+        # Project the beam onto the vertical window plane, reduced by how
+        # off-axis the sun is.
+        direct = E_dir_h * math.cos(elev) * math.cos(math.radians(az_diff)) / max(math.sin(elev), 1e-3)
+        direct = max(0.0, direct)
+    else:
+        direct = 0.0
+    # 5. DIFFUSE term: a vertical window sees ~half the sky dome, reduced by the
+    #    obstruction.
+    sky_view = max(0.0, (90.0 - obstruction_deg) / 90.0) * 0.5
+    diffuse = E_dif_h * sky_view
+    return direct + diffuse
 
 
 class Timezone:
@@ -184,34 +250,55 @@ class OpenWeatherLight:
         """
         return _noaa_elevation(self.latitude, self.longitude, at=at)
 
-    # --- Darkness detection ---
+    def get_sun_azimuth(self, at: Optional[datetime] = None) -> float:
+        """Sun azimuth in degrees clockwise from true North at the given time (or now).
+
+        Pure math from lat/lon/UTC datetime, no API call.
+        Uses the NOAA solar position algorithm.
+        """
+        return _noaa_azimuth(self.latitude, self.longitude, at=at)
+
+    # --- Darkness detection (estimated-received-illuminance model) ---
+
+    def estimate_received_illuminance(
+        self,
+        window_azimuth_deg: float,
+        window_obstruction_deg: float,
+        at: Optional[datetime] = None,
+    ) -> float:
+        """Estimated illuminance (lux) this window receives at the given time.
+
+        Thin wrapper that supplies the current sun position (elevation + azimuth)
+        and sky conditions to :func:`estimate_window_illuminance`.
+        """
+        return estimate_window_illuminance(
+            elevation_deg=self.get_sun_elevation(at=at),
+            azimuth_deg=self.get_sun_azimuth(at=at),
+            clouds_pct=self.weather.clouds,
+            adverse=self.has_adverse_conditions(),
+            window_az=window_azimuth_deg,
+            obstruction_deg=window_obstruction_deg,
+        )
 
     def is_dark_outside(
         self,
-        dark_elevation_deg: float = 20.0,
-        dark_cloud_threshold: int = 75,
-        low_sun_elevation_deg: float = 8.0,
+        window_azimuth_deg: float,
+        window_obstruction_deg: float,
+        dark_lux_setpoint: float,
         at: Optional[datetime] = None,
     ) -> bool:
-        """True if conditions indicate darkness outside.
+        """True if the estimated illuminance the window receives is below setpoint.
 
-        Dark if either trigger holds:
-        - Sun elevation < low_sun_elevation_deg: the sun is at or near the horizon,
-          so it is dim indoors regardless of the sky. This also covers night
-          (elevation < 0), since any negative elevation is below the threshold. OR
-        - Sun elevation < dark_elevation_deg AND adverse conditions AND
-          clouds > dark_cloud_threshold: the sun is still up but low, under a
-          genuinely overcast or adverse sky.
+        Estimates the lux actually reaching the window from the sun position
+        (elevation + azimuth), cloud cover, adverse conditions, and the window's
+        orientation and obstruction, then declares darkness when that estimate is
+        below ``dark_lux_setpoint`` (the caller passes the current season's
+        setpoint). Below-horizon sun yields 0 lux, so night is always dark.
         """
-        elevation = self.get_sun_elevation(at=at)
-
-        if elevation < low_sun_elevation_deg:
-            return True
-
-        if elevation < dark_elevation_deg and self.has_adverse_conditions() and self.weather.clouds > dark_cloud_threshold:
-            return True
-
-        return False
+        estimate = self.estimate_received_illuminance(
+            window_azimuth_deg, window_obstruction_deg, at=at
+        )
+        return estimate < dark_lux_setpoint
 
 
 # --- Module entry point (demo / manual testing only) ---
@@ -233,4 +320,7 @@ if __name__ == "__main__":
     print(f"Sunset: {my_weather.get_sunset_dt()}")
     print(f"Adjusted sunset: {my_weather.get_adjusted_sunset()}")
     print(f"Sun elevation: {my_weather.get_sun_elevation():.1f} deg")
-    print(f"Dark outside: {my_weather.is_dark_outside()}")
+    print(f"Sun azimuth: {my_weather.get_sun_azimuth():.1f} deg")
+    est = my_weather.estimate_received_illuminance(330.0, 25.0)
+    print(f"Estimated window illuminance: {est:.0f} lux")
+    print(f"Dark outside (winter setpoint 5400): {my_weather.is_dark_outside(330.0, 25.0, 5400.0)}")

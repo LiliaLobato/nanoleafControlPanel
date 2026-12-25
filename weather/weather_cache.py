@@ -12,7 +12,7 @@ from typing import Optional
 from weather.openWeather import OpenWeatherLight
 
 from controller.config import Config
-from controller.dateTime import parse_iso
+from controller.dateTime import parse_iso, season_dark_lux_setpoint
 
 logger = logging.getLogger(__name__)
 
@@ -174,9 +174,12 @@ def evaluate_day_darkness(
     if not weather:
         logger.debug("evaluate_day_darkness: no weather data — assuming light outside (lamp stays off)")
         return False
+    # The illuminance model uses the current season's dim setpoint so winter and
+    # summer can be tuned independently (gray-season vs bright summer).
+    setpoint = season_dark_lux_setpoint(now, config)
     return weather.is_dark_outside(
-        config.dark_sun_elevation_deg,
-        config.dark_cloud_threshold,
-        config.low_sun_dark_elevation_deg,
+        config.window_azimuth_deg,
+        config.window_obstruction_deg,
+        setpoint,
         at=now,
     )

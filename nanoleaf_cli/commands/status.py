@@ -5,7 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from controller.config import CONFIG_PATH, load_config
-from controller.dateTime import parse_iso
+from controller.dateTime import current_season, parse_iso, season_dark_lux_setpoint
 from controller.phase import calculate_phase
 from controller.state import STATE_PATH, load_state, should_respect_dnd
 from nanoleaf.nanoleafLight import NanoleafLight
@@ -58,6 +58,30 @@ def run(args, now=None):
             print(f"              adjusted sunset {adj.strftime('%H:%M')}")
     else:
         print("  weather     no data")
+
+    # Seasonal darkness model
+    season = current_season(now, config)
+    active_setpoint = season_dark_lux_setpoint(now, config)
+    print(
+        f"  season      {season}"
+        f"  (winter {config.season_winter_start} .. {config.season_winter_end})"
+    )
+    print(
+        f"  dims        active {active_setpoint:.0f} lux"
+        f"  winter {config.winter_dark_lux_setpoint:.0f}"
+        f"  summer {config.summer_dark_lux_setpoint:.0f}"
+    )
+    if weather:
+        est = weather.estimate_received_illuminance(
+            config.window_azimuth_deg, config.window_obstruction_deg, at=now
+        )
+        dark = est < active_setpoint
+        elev = weather.get_sun_elevation(at=now)
+        azim = weather.get_sun_azimuth(at=now)
+        print(
+            f"  darkness    est {est:.0f} lux -> {'DARK' if dark else 'bright'}"
+            f"  (sun elev {elev:.0f} deg, az {azim:.0f} deg)"
+        )
 
     # Party mode
     pm = state.get("party_mode", {})

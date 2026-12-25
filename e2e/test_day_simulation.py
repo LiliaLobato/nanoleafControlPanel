@@ -87,14 +87,15 @@ def fixed_weather():
     No adverse conditions → adjusted_sunset == raw sunset (20:00).
     All phase transitions depend only on wall-clock time.
 
-    Sun elevation is pinned to 30° (sun well up, clear sky) so the clear-day
-    simulation is deterministic regardless of the real calendar date:
-    is_dark_outside() is always False here (elevation above the low-sun
-    threshold and the sky not adverse), so the only lights-on phases are the
-    time-based ramps.
+    Sun elevation is pinned to 30° (sun well up, clear sky) and azimuth to 330°
+    (in front of the window) so the clear-day simulation is deterministic
+    regardless of the real calendar date: the illuminance model estimates a
+    bright direct-beam value well above the dim setpoint, so is_dark_outside()
+    is always False here and the only lights-on phases are the time-based ramps.
     """
     w = _make_weather("clear.json")
     w.get_sun_elevation = lambda at=None: 30.0
+    w.get_sun_azimuth = lambda at=None: 330.0
     return w
 
 
