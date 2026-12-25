@@ -83,6 +83,10 @@ def calculate_target_profile(
     profiles = load_profiles()
 
     if phase == "day":
+        # A manual turn-on during the day latches the lamp ON for the rest of
+        # the day phase, bypassing the weather/darkness re-evaluation.
+        if state.get("daytime_manual_on"):
+            return profiles["DAYTIME_ON"]
         if evaluate_day_darkness(weather, state, now, config):
             return profiles["DAYTIME_ON"]
         return None

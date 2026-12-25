@@ -773,6 +773,156 @@ class TestLampBackoff:
 
 
 # ---------------------------------------------------------------------------
+# Daytime manual-ON latch
+# ---------------------------------------------------------------------------
+
+def _fake_run_weather(state_in, now_dt, lamp_on=False, weather=None):
+    """Like _fake_run but injects a weather object (default None).
+
+    Used by the daytime manual-ON latch tests, where a 'bright' day
+    (weather.is_dark_outside() == False) must be simulated to prove the latch
+    — not the lockout or the weather — is what keeps the lamp on.
+    """
+    from sunrise_sunset_controller import _run
+    saved = {}
+    fake_light = MagicMock()
+    fake_light.get_full_state.return_value = {"on": lamp_on}
+    fake_light.set_hsb.return_value = True
+    fake_light.set_color_temp_and_brightness.return_value = True
+    fake_light.power_on.return_value = True
+    fake_light.power_off.return_value = True
+    with (
+        patch("sunrise_sunset_controller.load_state", return_value=state_in),
+        patch("sunrise_sunset_controller.save_state", lambda s: saved.update({"state": s})),
+        patch("sunrise_sunset_controller.load_config", return_value=DEFAULT_CFG),
+        patch("sunrise_sunset_controller.setup_logging"),
+        patch("sunrise_sunset_controller.get_weather", return_value=weather),
+        patch("sunrise_sunset_controller.NanoleafLight", return_value=fake_light),
+    ):
+        _run(now_dt)
+    return saved.get("state")
+
+
+class TestDaytimeManualOnLatch:
+    def _fresh_last_applied(self, now, power):
+        """last_applied within the 30-min staleness window so overrides are detected."""
+        return {"power": power, "phase": "day", "timestamp": (now - timedelta(minutes=2)).isoformat()}
+
+    def test_manual_on_latches_and_persists_across_ticks_past_lockout(self):
+        """Manual-ON on a bright day latches daytime_manual_on and keeps the lamp
+        ON on later ticks — including one AFTER the 30-min lockout would expire.
+        """
+        bright = weather_mock()  # is_dark_outside() == False
+
+        # Tick 1: user turns lamp on during the day; controller saw it as off.
+        state_in = {**empty_state(), "last_applied": self._fresh_last_applied(dt(14, 0), False)}
+        state1 = _fake_run_weather(state_in, dt(14, 0), lamp_on=True, weather=bright)
+        assert state1["daytime_manual_on"] is True, \
+            "manual_on during day must latch daytime_manual_on=True"
+        assert state1["last_applied"]["power"] is True, \
+            "tick 1: lamp must be ON after manual_on latch"
+        assert state1["last_applied"]["phase"] == "day"
+
+        # Tick 2: well past the 30-min lockout (toggle 50 min ago), lamp still on,
+        # weather still bright. Only the latch can keep it on now.
+        state1["last_daytime_toggle_at"] = (dt(15, 0) - timedelta(minutes=50)).isoformat()
+        state2 = _fake_run_weather(state1, dt(15, 0), lamp_on=True, weather=bright)
+        assert state2["daytime_manual_on"] is True, \
+            "tick 2: latch must still be set after the lockout window expires"
+        assert state2["last_applied"]["power"] is True, \
+            "tick 2: lamp must stay ON via the latch, not the expired lockout"
+
+    def test_manual_off_during_day_clears_latch_and_lamp_stays_off(self):
+        """Manual-OFF during the day clears the latch; the lamp stays off next tick
+        and does not re-latch on.
+        """
+        bright = weather_mock()
+        state_in = {
+            **empty_state(),
+            "daytime_manual_on": True,
+            "last_applied": self._fresh_last_applied(dt(14, 0), True),
+        }
+        state1 = _fake_run_weather(state_in, dt(14, 0), lamp_on=False, weather=bright)
+        assert state1["daytime_manual_on"] is False, \
+            "manual_off during day must clear the latch"
+        assert state1["last_applied"]["power"] is False, \
+            "manual_off: lamp must be OFF"
+
+        # Next tick: lamp off (matches expected), bright day, no latch → stays off.
+        state2 = _fake_run_weather(state1, dt(14, 10), lamp_on=False, weather=bright)
+        assert state2["daytime_manual_on"] is False, \
+            "latch must not re-arm on its own after a manual_off"
+        assert state2["last_applied"]["power"] is False, \
+            "lamp must stay off; latch must not force it back on"
+
+    def test_phase_leaving_day_to_evening_ramp_clears_latch(self):
+        """day → evening_ramp clears the latch; evening_ramp keeps the lamp ON."""
+        bright = weather_mock(sunset_hour=19)
+        state_in = {
+            **empty_state(),
+            "daytime_manual_on": True,
+            "last_applied": {"power": True, "phase": "day", "timestamp": dt(19, 28).isoformat()},
+        }
+        result = _fake_run_weather(state_in, dt(19, 30), lamp_on=True, weather=bright)
+        assert result["daytime_manual_on"] is False, \
+            "leaving the day phase (evening_ramp) must clear the latch"
+        assert result["last_applied"]["phase"] == "evening_ramp"
+        assert result["last_applied"]["power"] is True, \
+            "evening_ramp holds the lamp on"
+
+    def test_phase_leaving_day_to_night_ramp_clears_latch_and_dims(self):
+        """day → night_ramp (no weather, so evening_ramp is zero-width) clears the
+        latch; night_ramp keeps the lamp on while dimming toward NIGHT.
+        """
+        state_in = {
+            **empty_state(),
+            "daytime_manual_on": True,
+            "last_applied": {"power": True, "phase": "day", "timestamp": dt(21, 28).isoformat()},
+        }
+        # 21:30 with no weather → night_ramp, midway between DAYTIME_ON and NIGHT.
+        result = _fake_run_weather(state_in, dt(21, 30), lamp_on=True, weather=None)
+        assert result["daytime_manual_on"] is False, \
+            "leaving the day phase (night_ramp) must clear the latch"
+        assert result["last_applied"]["phase"] == "night_ramp"
+        assert result["last_applied"]["power"] is True, \
+            "night_ramp keeps the lamp on while dimming"
+        # Dimming toward NIGHT: brightness below DAYTIME_ON's.
+        assert result["last_applied"]["profile"]["brightness"] < DAYTIME_ON_PROFILE.brightness, \
+            "night_ramp should be dimmer than DAYTIME_ON"
+
+    def test_stale_latch_does_not_leak_into_next_morning(self):
+        """A stale daytime_manual_on left in state is cleared on a non-day phase
+        (pre_morning / morning_ramp) and does not force the lamp on.
+        """
+        # pre_morning: lamp should be off.
+        state_pre = {**empty_state(), "daytime_manual_on": True}
+        result = _fake_run_weather(state_pre, dt(4, 0), lamp_on=False, weather=None)
+        assert result["daytime_manual_on"] is False, \
+            "stale latch must be cleared at pre_morning"
+        assert result["last_applied"]["power"] is False, \
+            "pre_morning: lamp must be off despite a stale latch"
+
+        # morning_ramp: latch cleared; normal ramp proceeds (lamp on).
+        state_ramp = {**empty_state(), "daytime_manual_on": True}
+        result = _fake_run_weather(state_ramp, dt(6, 15), lamp_on=False, weather=None)
+        assert result["daytime_manual_on"] is False, \
+            "stale latch must be cleared at morning_ramp"
+        assert result["last_applied"]["phase"] == "morning_ramp"
+
+    def test_bright_day_without_manual_on_still_turns_lamp_off(self):
+        """Regression guard: a bright day with no manual-on still lets
+        evaluate_day_darkness turn the lamp off (no latch interference).
+        """
+        bright = weather_mock()
+        state_in = {**empty_state(), "last_applied": self._fresh_last_applied(dt(14, 0), False)}
+        result = _fake_run_weather(state_in, dt(14, 0), lamp_on=False, weather=bright)
+        assert result["daytime_manual_on"] is False, \
+            "no manual_on means the latch stays unset"
+        assert result["last_applied"]["power"] is False, \
+            "bright day with no manual-on must keep the lamp off (weather-driven)"
+
+
+# ---------------------------------------------------------------------------
 # describe_color
 # ---------------------------------------------------------------------------
 
