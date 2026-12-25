@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 
 from nanoleaf.color_helper import describe_color
 from controller.config import load_config
-from controller.dateTime import parse_iso
+from controller.dateTime import parse_iso, season_dark_lux_setpoint
 from controller.log_setup import setup_logging
 from controller.phase import calculate_phase
 from nanoleaf.nanoleafLight import NanoleafLight, NanoleafConnectionError
@@ -28,6 +28,7 @@ from controller.profiles import (
     apply_profile,
     calculate_effective_color_profile,
     calculate_target_profile,
+    compute_daytime_brightness,
 )
 from controller.state import (
     get_run_lock,
@@ -96,13 +97,15 @@ def run(now: Optional[datetime] = None) -> None:
     phase = calculate_phase(now, weather, config, state)
     logger.debug("Phase: %s", phase)
 
-    # The daytime manual-ON latch is scoped to the day phase only. Once the day
-    # is over, hand control back to the evening_ramp/night_ramp routine. This is
-    # a no-op during the day phase itself, so a manual-on set later this tick is
-    # unaffected. It also prevents a stale latch from leaking into the next day.
-    if phase != "day" and state.get("daytime_manual_on"):
+    # The daytime manual latches (ON and OFF) are scoped to the day phase only.
+    # Once the day is over, hand control back to the evening_ramp/night_ramp
+    # routine. This is a no-op during the day phase itself, so a latch set later
+    # this tick is unaffected. It also prevents a stale latch from leaking into
+    # the next day.
+    if phase != "day" and (state.get("daytime_manual_on") or state.get("daytime_manual_off")):
         state["daytime_manual_on"] = False
-        logger.info("Daytime manual-ON latch cleared — phase is now %s", phase)
+        state["daytime_manual_off"] = False
+        logger.info("Daytime manual latches cleared — phase is now %s", phase)
 
     if phase == "morning_ramp":
         if state.get("late_night_override"):
@@ -184,6 +187,12 @@ def run(now: Optional[datetime] = None) -> None:
             # A manual-off during the day cancels the manual-on latch so the
             # lamp does not force itself back on next tick.
             state["daytime_manual_on"] = False
+            # It also sets a persistent manual-OFF latch during the day so the
+            # lamp stays off across subsequent ticks (until the day ends, a
+            # manual-on, or a really-dark override — handled in
+            # calculate_target_profile).
+            if phase == "day":
+                state["daytime_manual_off"] = True
             should_be_on = False
             dnd_until = state.get("do_not_disturb_until")
             if dnd_until:
@@ -209,10 +218,31 @@ def run(now: Optional[datetime] = None) -> None:
         should_be_on = True
         if phase == "day":
             state["daytime_manual_on"] = True
+            # A manual-on cancels any persistent manual-off latch.
+            state["daytime_manual_off"] = False
             logger.info(
                 "Daytime manual-ON latched — lamp held on until the evening/night routine takes over"
             )
         logger.info("Manual ON detected (phase=%s) — DND cleared, lamp kept ON", phase)
+
+    # --- Dynamic daytime brightness --------------------------------------
+    # During the day phase the lamp brightness is recomputed every tick from how
+    # dark the room is (dimmer room -> brighter lamp, up to a ceiling; near/above
+    # the dim setpoint -> down to a floor). This replaces the fixed DAYTIME_ON
+    # brightness for both auto-on and manual-on. Only the brightness changes; the
+    # warm DAYTIME_ON hue/sat are preserved. Needs weather; without it the fixed
+    # DAYTIME_ON brightness is used as a fallback.
+    if phase == "day" and should_be_on and weather is not None:
+        estimate = weather.estimate_received_illuminance(
+            config.window_azimuth_deg, config.window_obstruction_deg, at=now
+        )
+        setpoint = season_dark_lux_setpoint(now, config)
+        bri = compute_daytime_brightness(
+            estimate, setpoint,
+            config.daytime_brightness_min_pct, config.daytime_brightness_max_pct,
+        )
+        effective_color = dataclasses.replace(effective_color, brightness=bri)
+        logger.debug("Dynamic daytime brightness: est %.0f lux, setpoint %.0f -> %d%%", estimate, setpoint, bri)
 
     # --- Preview guard ---------------------------------------------------
     try:

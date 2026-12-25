@@ -101,6 +101,22 @@ class Config:
     winter_dark_lux_setpoint: float = 5400.0  # estimated received illuminance below which the winter room is "dim" -> lamp on
     summer_dark_lux_setpoint: float = 2700.0  # summer dim setpoint (placeholder ~0.5x winter; tune on real summer data)
 
+    # --- Really-dark override + dynamic daytime brightness ---
+    # really_dark_lux_setpoint is a second, much lower threshold than the seasonal
+    # dim setpoint above. During the day a manual-OFF is normally respected, but
+    # when the estimated received illuminance falls below this value the weather is
+    # genuinely dark and the lamp comes back on (override) anyway.
+    really_dark_lux_setpoint: float = 1500.0  # below this the room is "really dark"; overrides a manual-off during the day
+    # Dynamic daytime brightness curve: on every day-phase tick the lamp brightness
+    # is recomputed from how dark the room is. A pitch-dark room (estimate 0 lux)
+    # drives brightness to daytime_brightness_max_pct; at/above the seasonal dim
+    # setpoint it falls to daytime_brightness_min_pct (the floor used both for a
+    # manual-on in a bright room and for the dimmest auto-on). Brightness scales
+    # linearly between the two. Only brightness changes; the warm DAYTIME_ON hue/sat
+    # are preserved. See controller.profiles.compute_daytime_brightness.
+    daytime_brightness_min_pct: int = 50   # brightness floor near the dim setpoint (and when manually on in a bright room)
+    daytime_brightness_max_pct: int = 100  # brightness ceiling when the room is pitch-dark
+
     # Deprecated/unused by the illuminance model above — kept DEFINED so old
     # config.json files and CLI commands that reference them do not break.
     low_sun_dark_elevation_deg: float = 8.0   # deprecated: superseded by the illuminance model

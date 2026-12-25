@@ -22,8 +22,8 @@ from controller.config import (
     SUNRISE_START_PROFILE,
 )
 from nanoleaf.interpolation import interpolate_profiles, lerp_hue
-from controller.profiles import calculate_target_profile
-from controller.dateTime import get_morning_ramp_start, parse_iso
+from controller.profiles import calculate_target_profile, compute_daytime_brightness
+from controller.dateTime import get_morning_ramp_start, parse_iso, season_dark_lux_setpoint
 from controller.state import (
     _empty_state,
     apply_dnd_flag,
@@ -58,12 +58,19 @@ def cfg(**kwargs) -> Config:
 empty_state = _empty_state  # single source of truth in controller.state
 
 
-def weather_mock(sunrise_hour=5, sunrise_min=30, sunset_hour=19, sunset_min=0):
-    """Return a minimal OpenWeatherLight stand-in with fixed times."""
+def weather_mock(sunrise_hour=5, sunrise_min=30, sunset_hour=19, sunset_min=0,
+                 estimate_lux=10000.0):
+    """Return a minimal OpenWeatherLight stand-in with fixed times.
+
+    estimate_lux feeds both the really-dark override check and the dynamic
+    daytime-brightness calculation; the default (10000) is a bright day well
+    above every setpoint, so is_dark_outside() is False and no override fires.
+    """
     w = MagicMock()
     w.get_sunrise_dt.return_value = dt(sunrise_hour, sunrise_min)
     w.get_adjusted_sunset.return_value = dt(sunset_hour, sunset_min)
     w.is_dark_outside.return_value = False  # explicit: bright outside, lamp stays off
+    w.estimate_received_illuminance.return_value = estimate_lux
     return w
 
 
@@ -920,6 +927,160 @@ class TestDaytimeManualOnLatch:
             "no manual_on means the latch stays unset"
         assert result["last_applied"]["power"] is False, \
             "bright day with no manual-on must keep the lamp off (weather-driven)"
+
+
+# ---------------------------------------------------------------------------
+# Dynamic daytime brightness curve
+# ---------------------------------------------------------------------------
+
+class TestComputeDaytimeBrightness:
+    def test_pitch_dark_returns_max(self):
+        assert compute_daytime_brightness(0.0, 5400.0, 50, 100) == 100
+
+    def test_at_setpoint_returns_min(self):
+        assert compute_daytime_brightness(5400.0, 5400.0, 50, 100) == 50
+
+    def test_above_setpoint_clamps_to_min(self):
+        assert compute_daytime_brightness(99999.0, 5400.0, 50, 100) == 50
+
+    def test_anchor_midpoint_rounds(self):
+        # The user's documented winter anchor: est 2881 lux, setpoint 5400,
+        # min 50 / max 100 -> ratio 0.5335 -> 73%.
+        assert compute_daytime_brightness(2881.0, 5400.0, 50, 100) == 73
+
+    def test_half_setpoint_is_midrange(self):
+        assert compute_daytime_brightness(2700.0, 5400.0, 50, 100) == 75
+
+    def test_respects_custom_min_max(self):
+        assert compute_daytime_brightness(0.0, 5400.0, 20, 80) == 80
+        assert compute_daytime_brightness(5400.0, 5400.0, 20, 80) == 20
+
+    def test_nonpositive_setpoint_returns_max(self):
+        assert compute_daytime_brightness(1000.0, 0.0, 50, 100) == 100
+
+
+# ---------------------------------------------------------------------------
+# Daytime manual-OFF latch + really-dark override
+# ---------------------------------------------------------------------------
+
+class TestDaytimeManualOffLatch:
+    def _fresh_last_applied(self, now, power):
+        return {"power": power, "phase": "day", "timestamp": (now - timedelta(minutes=2)).isoformat()}
+
+    def test_manual_off_sets_latch_and_lamp_stays_off_across_ticks(self):
+        """A manual-off during the day sets daytime_manual_off; the lamp stays OFF
+        on subsequent ticks when the estimate is between really-dark and the dim
+        setpoint, and the latch does NOT re-arm the lamp on.
+        """
+        # Dim but not really-dark (2881 > really_dark 1500).
+        dim = weather_mock(estimate_lux=2881.0)
+
+        state_in = {**empty_state(), "last_applied": self._fresh_last_applied(dt(14, 0), True)}
+        state1 = _fake_run_weather(state_in, dt(14, 0), lamp_on=False, weather=dim)
+        assert state1["daytime_manual_off"] is True, \
+            "manual_off during day must set the manual-off latch"
+        assert state1["daytime_manual_on"] is False
+        assert state1["last_applied"]["power"] is False, "manual_off: lamp must be OFF"
+
+        # Next tick: lamp off (matches expected), still dim-not-dark → stays off.
+        state2 = _fake_run_weather(state1, dt(14, 20), lamp_on=False, weather=dim)
+        assert state2["daytime_manual_off"] is True, "off-latch must persist"
+        assert state2["last_applied"]["power"] is False, \
+            "off-latch must keep the lamp off; must not re-latch on"
+
+    def test_really_dark_override_turns_on_without_clearing_latch(self):
+        """With daytime_manual_off latched, an estimate below really_dark_lux_setpoint
+        overrides the latch (lamp ON) but does NOT clear it; when the estimate rises
+        back above really-dark the lamp goes OFF again.
+        """
+        really_dark = weather_mock(estimate_lux=1000.0)  # < 1500 really-dark
+        state_in = {
+            **empty_state(),
+            "daytime_manual_off": True,
+            "last_applied": self._fresh_last_applied(dt(14, 0), False),
+        }
+        state1 = _fake_run_weather(state_in, dt(14, 0), lamp_on=False, weather=really_dark)
+        assert state1["last_applied"]["power"] is True, \
+            "really-dark must override the manual-off and turn the lamp ON"
+        assert state1["daytime_manual_off"] is True, \
+            "the really-dark override must NOT clear the manual-off latch"
+
+        # Weather improves above really-dark (but still dim): lamp off again.
+        dim = weather_mock(estimate_lux=2881.0)
+        state2 = _fake_run_weather(state1, dt(14, 20), lamp_on=True, weather=dim)
+        assert state2["last_applied"]["power"] is False, \
+            "above really-dark, the manual-off is respected again (lamp OFF)"
+        assert state2["daytime_manual_off"] is True, "off-latch still persists"
+
+    def test_manual_on_clears_off_latch(self):
+        """A manual-on during the day clears a standing manual-off latch."""
+        dim = weather_mock(estimate_lux=2881.0)
+        state_in = {
+            **empty_state(),
+            "daytime_manual_off": True,
+            "last_applied": self._fresh_last_applied(dt(14, 0), False),
+        }
+        result = _fake_run_weather(state_in, dt(14, 0), lamp_on=True, weather=dim)
+        assert result["daytime_manual_on"] is True, "manual_on must set the on-latch"
+        assert result["daytime_manual_off"] is False, "manual_on must clear the off-latch"
+        assert result["last_applied"]["power"] is True
+
+    def test_off_latch_clears_when_phase_leaves_day(self):
+        """A standing manual-off latch clears when the day phase ends."""
+        bright = weather_mock(sunset_hour=19)
+        state_in = {
+            **empty_state(),
+            "daytime_manual_off": True,
+            "last_applied": {"power": False, "phase": "day", "timestamp": dt(19, 28).isoformat()},
+        }
+        result = _fake_run_weather(state_in, dt(19, 30), lamp_on=False, weather=bright)
+        assert result["daytime_manual_off"] is False, \
+            "leaving the day phase must clear the off-latch"
+        assert result["last_applied"]["phase"] == "evening_ramp"
+
+
+# ---------------------------------------------------------------------------
+# Dynamic daytime brightness applied to effective_color
+# ---------------------------------------------------------------------------
+
+class TestDynamicDaytimeBrightnessApplied:
+    def test_auto_on_dark_day_uses_dynamic_brightness(self):
+        """Auto-on on a dark day applies the dynamic brightness to effective_color
+        while preserving the DAYTIME_ON hue/saturation.
+        """
+        w = weather_mock(estimate_lux=1800.0)
+        w.is_dark_outside.return_value = True  # dark -> auto on
+        state_in = {**empty_state(), "last_applied": {
+            "power": True, "phase": "day", "timestamp": (dt(14, 0) - timedelta(minutes=2)).isoformat()}}
+        result = _fake_run_weather(state_in, dt(14, 0), lamp_on=True, weather=w)
+
+        setpoint = season_dark_lux_setpoint(dt(14, 0), DEFAULT_CFG)
+        expected = compute_daytime_brightness(
+            1800.0, setpoint,
+            DEFAULT_CFG.daytime_brightness_min_pct, DEFAULT_CFG.daytime_brightness_max_pct,
+        )
+        prof = result["last_applied"]["profile"]
+        assert result["last_applied"]["power"] is True
+        assert prof["brightness"] == expected, "dynamic brightness must be applied"
+        assert prof["hue"] == DAYTIME_ON_PROFILE.hue, "hue must be preserved"
+        assert prof["saturation"] == DAYTIME_ON_PROFILE.saturation, "saturation preserved"
+
+    def test_manual_on_bright_room_uses_floor_brightness(self):
+        """Manual-on in a bright room (estimate above the setpoint) clamps the
+        dynamic brightness to the floor (daytime_brightness_min_pct).
+        """
+        bright = weather_mock(estimate_lux=10000.0)  # well above any setpoint
+        state_in = {**empty_state(), "last_applied": {
+            "power": False, "phase": "day", "timestamp": (dt(14, 0) - timedelta(minutes=2)).isoformat()}}
+        result = _fake_run_weather(state_in, dt(14, 0), lamp_on=True, weather=bright)
+
+        prof = result["last_applied"]["profile"]
+        assert result["daytime_manual_on"] is True
+        assert result["last_applied"]["power"] is True
+        assert prof["brightness"] == DEFAULT_CFG.daytime_brightness_min_pct, \
+            "bright room -> floor brightness"
+        assert prof["hue"] == DAYTIME_ON_PROFILE.hue
+        assert prof["saturation"] == DAYTIME_ON_PROFILE.saturation
 
 
 # ---------------------------------------------------------------------------
