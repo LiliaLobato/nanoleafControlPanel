@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from controller.config import CONFIG_PATH, load_config
 from controller.dateTime import current_season, parse_iso, season_dark_lux_setpoint
 from controller.phase import calculate_phase
+from controller.profiles import compute_daytime_brightness
 from controller.state import STATE_PATH, load_state, should_respect_dnd
 from nanoleaf.nanoleafLight import NanoleafLight
 from weather.weather_cache import reconstruct_cached_weather
@@ -70,6 +71,7 @@ def run(args, now=None):
         f"  dims        active {active_setpoint:.0f} lux"
         f"  winter {config.winter_dark_lux_setpoint:.0f}"
         f"  summer {config.summer_dark_lux_setpoint:.0f}"
+        f"  really-dark {config.really_dark_lux_setpoint:.0f}"
     )
     if weather:
         est = weather.estimate_received_illuminance(
@@ -82,6 +84,17 @@ def run(args, now=None):
             f"  darkness    est {est:.0f} lux -> {'DARK' if dark else 'bright'}"
             f"  (sun elev {elev:.0f} deg, az {azim:.0f} deg)"
         )
+        bri = compute_daytime_brightness(
+            est, active_setpoint,
+            config.daytime_brightness_min_pct, config.daytime_brightness_max_pct,
+        )
+        if state.get("daytime_manual_on"):
+            latch = "on-latch"
+        elif state.get("daytime_manual_off"):
+            latch = "off-latch"
+        else:
+            latch = "none"
+        print(f"  daytime     brightness {bri}%   manual: {latch}")
 
     # Party mode
     pm = state.get("party_mode", {})

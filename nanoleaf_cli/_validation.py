@@ -217,6 +217,13 @@ _CONFIG_FIELD_VALIDATORS: dict[str, Callable[[str], Any]] = {
     "season_winter_end":          validate_month_day,
     "winter_dark_lux_setpoint":   validate_positive_float,
     "summer_dark_lux_setpoint":   validate_positive_float,
+    # Really-dark override + dynamic daytime brightness.
+    # Note: daytime_brightness_min_pct should be <= daytime_brightness_max_pct;
+    # each is validated independently here (0-100) — the controller clamps the
+    # computed brightness into the [min, max] range regardless.
+    "really_dark_lux_setpoint":   validate_positive_float,
+    "daytime_brightness_min_pct": _int_range(0, 100, "daytime_brightness_min_pct"),
+    "daytime_brightness_max_pct": _int_range(0, 100, "daytime_brightness_max_pct"),
     # Darkness detection (deprecated — unused by the illuminance model, kept settable)
     "low_sun_dark_elevation_deg": validate_sun_elevation,
     "dark_sun_elevation_deg":     validate_sun_elevation,

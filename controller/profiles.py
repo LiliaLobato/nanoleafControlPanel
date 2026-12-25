@@ -29,6 +29,24 @@ def _phase_t(now: datetime, start: datetime, end: datetime) -> float:
     return max(0.0, min(1.0, (now - start).total_seconds() / total)) if total > 0 else 1.0
 
 
+def compute_daytime_brightness(
+    estimate_lux: float,
+    setpoint_lux: float,
+    min_pct: int,
+    max_pct: int,
+) -> int:
+    """Return the dynamic day-phase brightness % for a given room darkness.
+
+    The brighter the room (higher estimated received illuminance), the dimmer the
+    lamp. ratio 0 (pitch dark) -> max_pct; ratio 1 (at/above the dim setpoint) ->
+    min_pct; linear in between. The caller passes the current season's dim
+    setpoint as ``setpoint_lux``.
+    """
+    ratio = 0.0 if setpoint_lux <= 0 else max(0.0, min(1.0, estimate_lux / setpoint_lux))
+    b = max_pct - (max_pct - min_pct) * ratio
+    return int(round(max(min_pct, min(max_pct, b))))
+
+
 # ---------------------------------------------------------------------------
 # Morning ramp
 # ---------------------------------------------------------------------------
@@ -85,8 +103,22 @@ def calculate_target_profile(
     if phase == "day":
         # A manual turn-on during the day latches the lamp ON for the rest of
         # the day phase, bypassing the weather/darkness re-evaluation.
-        if state.get("daytime_manual_on"):
+        manual_on = state.get("daytime_manual_on")
+        manual_off = state.get("daytime_manual_off")
+        if manual_on:
             return profiles["DAYTIME_ON"]
+        if manual_off:
+            # Respect the manual-off UNLESS the weather is genuinely dark. The
+            # really-dark override is re-evaluated every tick and does NOT clear
+            # the latch, so when the weather improves back above really-dark the
+            # manual-off is respected again.
+            if weather is not None:
+                est = weather.estimate_received_illuminance(
+                    config.window_azimuth_deg, config.window_obstruction_deg, at=now
+                )
+                if est < config.really_dark_lux_setpoint:
+                    return profiles["DAYTIME_ON"]  # really-dark override
+            return None
         if evaluate_day_darkness(weather, state, now, config):
             return profiles["DAYTIME_ON"]
         return None

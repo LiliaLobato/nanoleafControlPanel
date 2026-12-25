@@ -39,6 +39,7 @@ def _empty_state() -> dict:
         "last_applied": None,
         "last_daytime_toggle_at": None,
         "daytime_manual_on": False,
+        "daytime_manual_off": False,
         "do_not_disturb_until": None,
         "dnd_scope": None,
         "late_night_override": None,
@@ -94,6 +95,7 @@ def load_state() -> dict:
     state.setdefault("panel_ids", None)
     state.setdefault("controller_last_tick_at", None)
     state.setdefault("daytime_manual_on", False)
+    state.setdefault("daytime_manual_off", False)
     return state
 
 
