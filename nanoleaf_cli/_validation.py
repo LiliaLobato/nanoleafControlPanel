@@ -78,6 +78,39 @@ def validate_sun_elevation(v: str) -> float:
     return f
 
 
+def _float_range(lo: float, hi: float, label: str) -> Callable[[str], float]:
+    def _validate(v: str) -> float:
+        try:
+            f = float(v)
+        except (ValueError, TypeError):
+            raise argparse.ArgumentTypeError(f"{label} must be a number, got {v!r}")
+        if not (lo <= f <= hi):
+            raise argparse.ArgumentTypeError(f"{label} must be between {lo} and {hi}, got {f}")
+        return f
+    _validate.__name__ = f"validate_{label.replace(' ', '_')}"
+    return _validate
+
+
+def validate_positive_float(v: str) -> float:
+    try:
+        f = float(v)
+    except (ValueError, TypeError):
+        raise argparse.ArgumentTypeError(f"value must be a positive number, got {v!r}")
+    if f <= 0:
+        raise argparse.ArgumentTypeError(f"value must be > 0, got {f}")
+    return f
+
+
+def validate_month_day(v: str) -> str:
+    """Validate 'MM-DD' format with a real calendar month/day; returns it canonical."""
+    try:
+        # 2020 is a leap year so 02-29 validates; raises ValueError on a bad date.
+        dt = datetime.strptime(f"2020-{v.strip()}", "%Y-%m-%d")
+        return dt.strftime("%m-%d")
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"date must be MM-DD (e.g. 10-01), got {v!r}")
+
+
 def validate_profile_mode(v: str) -> str:
     norm = v.strip().lower()
     if norm not in ("hsb", "ct"):
@@ -176,7 +209,15 @@ _CONFIG_FIELD_VALIDATORS: dict[str, Callable[[str], Any]] = {
     "adverse_offset_min":         validate_positive_int,
     "adverse_offset_max":         validate_positive_int,
     "cloud_threshold":            _int_range(0, 100, "cloud_threshold"),
-    # Darkness detection
+    # Darkness detection (illuminance model)
+    "window_azimuth_deg":         _float_range(0.0, 360.0, "window_azimuth_deg"),
+    "window_obstruction_deg":     _float_range(0.0, 90.0, "window_obstruction_deg"),
+    # Seasonal modes
+    "season_winter_start":        validate_month_day,
+    "season_winter_end":          validate_month_day,
+    "winter_dark_lux_setpoint":   validate_positive_float,
+    "summer_dark_lux_setpoint":   validate_positive_float,
+    # Darkness detection (deprecated — unused by the illuminance model, kept settable)
     "low_sun_dark_elevation_deg": validate_sun_elevation,
     "dark_sun_elevation_deg":     validate_sun_elevation,
     "dark_cloud_threshold":       _int_range(0, 100, "dark_cloud_threshold"),

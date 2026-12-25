@@ -75,15 +75,37 @@ class Config:
     adverse_offset_max: int = 75
     cloud_threshold: int = 60
 
-    # --- Darkness detection ---
-    # The daytime "is it dark?" test (weather.is_dark_outside) has two independent triggers:
-    #  1. low_sun_dark_elevation_deg: the sun is at/near the horizon, so it is dim indoors
-    #     regardless of the sky. This also covers night (elevation < 0).
-    #  2. dark_sun_elevation_deg + dark_cloud_threshold: the sun is still up but low, under a
-    #     genuinely adverse/overcast sky with cloud cover above the threshold.
-    low_sun_dark_elevation_deg: float = 8.0
-    dark_sun_elevation_deg: float = 45.0
-    dark_cloud_threshold: int = 60
+    # --- Darkness detection (estimated-received-illuminance model) ---
+    # The daytime "is it dark?" test (weather.is_dark_outside) now estimates the
+    # illuminance (lux) the window actually receives, accounting for the window's
+    # orientation and the obstruction in front of it, and compares it against the
+    # current season's setpoint. See weather/openWeather.estimate_window_illuminance.
+    window_azimuth_deg: float = 330.0    # direction the window glass faces, deg from N (0=N,90=E,180=S,270=W). Inferred N–NW; user-tunable.
+    window_obstruction_deg: float = 25.0  # elevation angle below which the view is blocked (5-story bldgs in front of a 2nd-floor window)
+
+    # --- Seasonal modes (Seattle) ---
+    # Winter mode runs during Seattle's gray season; the range WRAPS the year end
+    # (a date is winter if it is >= season_winter_start OR <= season_winter_end).
+    # Each season carries its own dim setpoint so they can be tuned independently.
+    season_winter_start: str = "10-01"   # MM-DD, inclusive; Seattle gray season begins
+    season_winter_end: str = "03-31"     # MM-DD, inclusive; winter mode ends (range wraps around year end)
+    # Calibration (window_azimuth 330, obstruction 25):
+    #   winter: user's "room is dim, lamp should be on" anchor — clear sky, sun
+    #     elevation ~13 deg, azimuth ~205 deg (afternoon SW) — estimates ~3015 lux.
+    #     setpoint = anchor * 1.8 ~= 5427 -> rounded to 5400. Bright reference
+    #     (summer-like elev 55, az 180, clear) estimates ~5679 lux > 5400 (not dark);
+    #     an unobstructed high sun estimates ~70269 lux.
+    #   summer: placeholder ~0.5x winter (TO TUNE). A clear summer midday
+    #     (elev ~55, az ~180) ~= 5679 lux reads clearly NOT dark; dim summer
+    #     evenings / low-sun overcast still fall below it and read dark.
+    winter_dark_lux_setpoint: float = 5400.0  # estimated received illuminance below which the winter room is "dim" -> lamp on
+    summer_dark_lux_setpoint: float = 2700.0  # summer dim setpoint (placeholder ~0.5x winter; tune on real summer data)
+
+    # Deprecated/unused by the illuminance model above — kept DEFINED so old
+    # config.json files and CLI commands that reference them do not break.
+    low_sun_dark_elevation_deg: float = 8.0   # deprecated: superseded by the illuminance model
+    dark_sun_elevation_deg: float = 45.0      # deprecated: superseded by the illuminance model
+    dark_cloud_threshold: int = 60            # deprecated: superseded by the illuminance model
 
     # --- Oscillation protection ---
     day_toggle_lockout_minutes: int = 30
