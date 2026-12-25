@@ -9,6 +9,7 @@ I been using the __Nanoleaf API__: https://forum.nanoleaf.me/docs/openapi for ab
 Fully automate the Nanoleaf light using cronJobs in a Rasphberry Pi.
 - Script to turn on/off a device based on the local sunset/sundown and my sleep pattern :zzz: (Ideally it should gradually turn on and off).
   - When the day is cloudy, or raining it should start lights earlier.
+  - During the day it also turns on when the room itself is dim — estimated from the sun's position, cloud cover, and the window's orientation + obstruction, against a per-season (winter/summer) setpoint — and the brightness scales with how dark it is. A manual on/off during the day is remembered until the evening routine (a manual-off is overridden only in genuinely dark weather).
   - The night light should have a warm hue tone with red undertones, cozy vibes.
   - The morning light should have a cold hue tone with blue undertones, wake me up energy vibes.
   - The sleep time should be configurable with default value 10:30pm and hard cutoff at 11pm
