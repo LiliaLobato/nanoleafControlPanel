@@ -96,6 +96,14 @@ def run(now: Optional[datetime] = None) -> None:
     phase = calculate_phase(now, weather, config, state)
     logger.debug("Phase: %s", phase)
 
+    # The daytime manual-ON latch is scoped to the day phase only. Once the day
+    # is over, hand control back to the evening_ramp/night_ramp routine. This is
+    # a no-op during the day phase itself, so a manual-on set later this tick is
+    # unaffected. It also prevents a stale latch from leaking into the next day.
+    if phase != "day" and state.get("daytime_manual_on"):
+        state["daytime_manual_on"] = False
+        logger.info("Daytime manual-ON latch cleared — phase is now %s", phase)
+
     if phase == "morning_ramp":
         if state.get("late_night_override"):
             state["late_night_override"] = None
@@ -173,6 +181,9 @@ def run(now: Optional[datetime] = None) -> None:
             logger.info("Manual OFF during party — party mode cleared (no DND)")
         else:
             apply_dnd_flag(state, phase, now, config)
+            # A manual-off during the day cancels the manual-on latch so the
+            # lamp does not force itself back on next tick.
+            state["daytime_manual_on"] = False
             should_be_on = False
             dnd_until = state.get("do_not_disturb_until")
             if dnd_until:
@@ -196,6 +207,11 @@ def run(now: Optional[datetime] = None) -> None:
         state["do_not_disturb_until"] = None
         state["dnd_scope"] = None
         should_be_on = True
+        if phase == "day":
+            state["daytime_manual_on"] = True
+            logger.info(
+                "Daytime manual-ON latched — lamp held on until the evening/night routine takes over"
+            )
         logger.info("Manual ON detected (phase=%s) — DND cleared, lamp kept ON", phase)
 
     # --- Preview guard ---------------------------------------------------
