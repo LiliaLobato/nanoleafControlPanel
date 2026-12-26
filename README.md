@@ -34,6 +34,15 @@ nanoleaf-cli effect stop
 - `effect stop` clears effect mode and the lamp goes back to the schedule within one cron tick (about 2 min).
 - Turning the lamp off by hand, or the morning ramp, cancels it.
 
+## Updating the Pi
+After pushing to `main`, run this on the Pi:
+
+```bash
+bash ~/nanoleafControlPanel/update.sh
+```
+
+It updates the code, restarts the display's service (`cydxp-bridge`) so the screen uses the new version too, and checks that it came back.
+
 ## Content
 __nanoleafLight__ and __nanoleafMicro__  are sub versions of the wrapper for the Nanoleaf OpenAPI. They provide the very basic functions available. 
 
