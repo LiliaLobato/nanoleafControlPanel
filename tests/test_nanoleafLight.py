@@ -329,3 +329,101 @@ class TestHeartbeat:
     def test_returns_false_on_failure(self, light):
         with patch("requests.request", side_effect=requests_lib.exceptions.ConnectionError()):
             assert light.check_heartbeat() is False
+
+
+# ---------------------------------------------------------------------------
+# Stored effects: list / get selected / select
+# ---------------------------------------------------------------------------
+
+EFFECT_NAMES = ["Color Burst", "Flames", "Forest", "Northern Lights", "Pulse Pop Beats", "Snowfall"]
+
+
+class TestListEffects:
+    def test_returns_names_and_hits_effects_list(self, light):
+        with patch("requests.request",
+                   return_value=_mock_response(200, json.dumps(EFFECT_NAMES))) as mock_req:
+            assert light.list_effects() == EFFECT_NAMES
+        args, _ = mock_req.call_args
+        assert args[0] == "GET"
+        assert args[1].endswith("/test-token/effects/effectsList")
+
+    def test_empty_list_is_valid(self, light):
+        with patch("requests.request", return_value=_mock_response(200, "[]")):
+            assert light.list_effects() == []
+
+    @pytest.mark.parametrize("side_effect", [
+        requests_lib.exceptions.ConnectionError(),
+        None,
+    ])
+    def test_returns_none_on_request_error(self, light, side_effect):
+        resp = None if side_effect else _mock_response(500, "boom")
+        with patch("requests.request", side_effect=side_effect, return_value=resp):
+            assert light.list_effects() is None
+
+    def test_returns_none_on_auth_error(self, light):
+        with patch("requests.request", return_value=_mock_response(401)):
+            assert light.list_effects() is None
+
+    @pytest.mark.parametrize("body", [
+        json.dumps({"effects": EFFECT_NAMES}),
+        json.dumps("Flames"),
+        json.dumps(["Flames", 3]),
+        json.dumps([None]),
+        "not json",
+    ])
+    def test_returns_none_on_bad_shape(self, light, body):
+        with patch("requests.request", return_value=_mock_response(200, body)):
+            assert light.list_effects() is None
+
+
+class TestGetSelectedEffect:
+    def test_returns_name_and_hits_select(self, light):
+        with patch("requests.request",
+                   return_value=_mock_response(200, json.dumps("Northern Lights"))) as mock_req:
+            assert light.get_selected_effect() == "Northern Lights"
+        args, _ = mock_req.call_args
+        assert args[0] == "GET"
+        assert args[1].endswith("/test-token/effects/select")
+
+    def test_returns_solid_marker(self, light):
+        with patch("requests.request", return_value=_mock_response(200, json.dumps("*Solid*"))):
+            assert light.get_selected_effect() == "*Solid*"
+
+    def test_returns_none_on_request_error(self, light):
+        with patch("requests.request", side_effect=requests_lib.exceptions.Timeout()):
+            assert light.get_selected_effect() is None
+
+    def test_returns_none_on_http_error(self, light):
+        with patch("requests.request", return_value=_mock_response(500)):
+            assert light.get_selected_effect() is None
+
+    @pytest.mark.parametrize("body", [
+        json.dumps(["Flames"]),
+        json.dumps({"select": "Flames"}),
+        json.dumps(5),
+        json.dumps(None),
+        "not json",
+    ])
+    def test_returns_none_on_bad_shape(self, light, body):
+        with patch("requests.request", return_value=_mock_response(200, body)):
+            assert light.get_selected_effect() is None
+
+
+class TestSelectEffect:
+    def test_sends_put_effects_with_select_body(self, light):
+        with patch("requests.request", return_value=_mock_response(204)) as mock_req:
+            assert light.select_effect("Northern Lights") is True
+        args, kwargs = mock_req.call_args
+        assert args[0] == "PUT"
+        assert args[1].endswith("/test-token/effects")
+        assert json.loads(kwargs["data"]) == {"select": "Northern Lights"}
+        assert kwargs["headers"]["Content-Type"] == "application/json"
+
+    @pytest.mark.parametrize("status", [400, 401, 404, 500])
+    def test_returns_false_on_http_error(self, light, status):
+        with patch("requests.request", return_value=_mock_response(status)):
+            assert light.select_effect("Flames") is False
+
+    def test_returns_false_on_connection_error(self, light):
+        with patch("requests.request", side_effect=requests_lib.exceptions.ConnectionError()):
+            assert light.select_effect("Flames") is False

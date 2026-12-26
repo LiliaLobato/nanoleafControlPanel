@@ -358,6 +358,63 @@ class NanoleafLight:
             logger.warning("write_effect: request rejected (%s)", exc)
             return False
 
+    def list_effects(self) -> Optional[list[str]]:
+        """GET /effects/effectsList: names of the effects stored on the lamp.
+
+        :returns: list of effect names, or None on request failure or an
+                  unexpected response shape (not a list of strings)
+        """
+        try:
+            response = self._request("GET", "/effects/effectsList")
+            names = json.loads(response.text)
+        except NanoleafError as exc:
+            logger.warning("list_effects: request failed (%s)", exc)
+            return None
+        except ValueError:
+            logger.warning("list_effects: response is not valid JSON")
+            return None
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            logger.warning("list_effects: unexpected response shape (%r)", names)
+            return None
+        return names
+
+    def get_selected_effect(self) -> Optional[str]:
+        """GET /effects/select: name of the effect currently selected.
+
+        The lamp reports "*Solid*" when a plain colour is showing.
+
+        :returns: effect name, or None on request failure or a non-string response
+        """
+        try:
+            response = self._request("GET", "/effects/select")
+            name = json.loads(response.text)
+        except NanoleafError as exc:
+            logger.warning("get_selected_effect: request failed (%s)", exc)
+            return None
+        except ValueError:
+            logger.warning("get_selected_effect: response is not valid JSON")
+            return None
+        if not isinstance(name, str):
+            logger.warning("get_selected_effect: unexpected response shape (%r)", name)
+            return None
+        return name
+
+    def select_effect(self, name: str) -> bool:
+        """PUT /effects with {'select': name}: start a stored effect.
+
+        Any later colour write (set_hsb, set_color_temp_and_brightness,
+        restore_state) ends the effect.
+
+        :param name: effect name exactly as the lamp spells it
+        :returns: True if successful, otherwise False
+        """
+        try:
+            self._request("PUT", "/effects", data=json.dumps({"select": name}))
+            return True
+        except NanoleafError as exc:
+            logger.warning("select_effect: request failed (%s)", exc)
+            return False
+
     def set_color(
         self,
         rgb: tuple[int, int, int],

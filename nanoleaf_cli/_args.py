@@ -23,6 +23,11 @@ from nanoleaf_cli.commands.preview import (
     run_sparkle as preview_sparkle,
 )
 from nanoleaf_cli.commands.party import run as party_run
+from nanoleaf_cli.commands.effect import (
+    run_list as effect_list,
+    run_apply as effect_apply,
+    run_stop as effect_stop,
+)
 from nanoleaf_cli.commands.lamp import (
     run_on as lamp_on,
     run_off as lamp_off,
@@ -201,6 +206,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="fade window in minutes (implies --fade true)",
     )
     p_party.set_defaults(func=party_run)
+
+    # -------------------------------------------------------------------------
+    # effect
+    # -------------------------------------------------------------------------
+    p_effect = top.add_parser(
+        "effect",
+        help="list the lamp's saved effects, or hold one until an end time",
+    )
+    p_effect.set_defaults(func=_help_func(p_effect))
+    eff_sub = p_effect.add_subparsers(dest="effect_action", required=True)
+
+    p_eff_list = eff_sub.add_parser("list", help="list effects saved on the lamp")
+    p_eff_list.set_defaults(func=effect_list)
+
+    p_eff_apply = eff_sub.add_parser("apply", help="run an effect until the end time")
+    p_eff_apply.add_argument("name", help="effect name as shown by 'effect list' (quote names with spaces)")
+    p_eff_apply.add_argument(
+        "--until", metavar="HH:MM",
+        help="end time in 24hr format (default: config party_default_end)",
+    )
+    p_eff_apply.set_defaults(func=effect_apply)
+
+    p_eff_stop = eff_sub.add_parser("stop", help="end effect mode (schedule resumes on next tick)")
+    p_eff_stop.set_defaults(func=effect_stop)
 
     # -------------------------------------------------------------------------
     # lamp
