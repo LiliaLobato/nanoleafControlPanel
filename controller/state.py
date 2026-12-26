@@ -289,7 +289,7 @@ def detect_manual_override(
       "none"               — no change detected (or last_applied is stale)
       "manual_on"          — user turned ON when we expected OFF
       "manual_off"         — user turned OFF when we expected ON
-      "late_night_trigger" — user turned ON after hard cutoff (off phase)
+      "late_night_trigger" — user turned ON at night (off or pre_morning phase)
     """
     if not last_applied:
         return "none"
@@ -315,7 +315,7 @@ def detect_manual_override(
         return "none"
 
     if actual_on and not expected_on:
-        if phase == "off":
+        if phase in ("off", "pre_morning"):
             return "late_night_trigger"
         return "manual_on"
 

@@ -263,7 +263,7 @@ class TestDetectManualOverride:
             ({"on": True},  {"power": True},  "day",          "none",               "power unchanged → no override"),
             ({"on": False}, {"power": True},  "morning_ramp", "manual_off",         "user turned lamp OFF"),
             ({"on": True},  {"power": False}, "day",          "manual_on",          "user turned lamp ON during day"),
-            ({"on": True},  {"power": False}, "pre_morning",  "manual_on",          "user turned lamp ON during pre_morning"),
+            ({"on": True},  {"power": False}, "pre_morning",  "late_night_trigger", "user turned lamp ON after midnight"),
             ({"on": True},  {"power": False}, "off",          "late_night_trigger", "user turned lamp ON after hard cutoff"),
         ]
         for light_state, last_applied, phase, expected, label in cases:

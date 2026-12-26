@@ -11,6 +11,12 @@ from controller.dateTime import combine, get_morning_ramp_start, parse_iso
 from weather.openWeather import OpenWeatherLight
 
 
+def _late_night_active(state: dict, now: datetime) -> bool:
+    """Return True if a late-night override is set and has not expired."""
+    until = (state.get("late_night_override") or {}).get("until")
+    return bool(until) and parse_iso(until) > now
+
+
 def calculate_phase(
     now: datetime,
     weather: Optional[OpenWeatherLight],
@@ -24,7 +30,7 @@ def calculate_phase(
     2. party_mode    — active and not yet expired
     3. Standard timeline: pre_morning, day, evening_ramp, night_ramp,
        hard_cutoff_ramp, off
-    4. late_night_override — post hard_cutoff with active manual override
+    4. late_night_override — active manual override, replacing off or pre_morning
 
     Phase boundaries:
         pre_morning      → before morning_ramp_start
@@ -33,7 +39,9 @@ def calculate_phase(
         evening_ramp     → [adjusted_sunset, force_evening_time)   DAYTIME_ON held
         night_ramp       → [force_evening_time, night_full_time)   DAYTIME_ON→NIGHT
         hard_cutoff_ramp → [night_full_time, hard_cutoff_time)     NIGHT→OFF
-        off / late_night_override → [hard_cutoff_time, ...)
+        off              → [hard_cutoff_time, midnight)
+        late_night_override → replaces off and pre_morning until it expires,
+                              so it carries across midnight
     """
     morning_ramp_start = get_morning_ramp_start(now, config.morning_latest_start, weather)
     if weather:
@@ -67,7 +75,7 @@ def calculate_phase(
 
     # 3. Standard timeline
     if now < morning_ramp_start:
-        return "pre_morning"
+        return "late_night_override" if _late_night_active(state, now) else "pre_morning"
     if now < adjusted_sunset:
         return "day"
     # NOTE: when weather is None, adjusted_sunset == force_evening_dt, so the
@@ -82,9 +90,4 @@ def calculate_phase(
         return "hard_cutoff_ramp"
 
     # 4. Post hard-cutoff — check for active late-night override
-    late_night = state.get("late_night_override")
-    if late_night and late_night.get("until"):
-        if parse_iso(late_night["until"]) > now:
-            return "late_night_override"
-
-    return "off"
+    return "late_night_override" if _late_night_active(state, now) else "off"

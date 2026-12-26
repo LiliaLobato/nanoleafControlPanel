@@ -458,6 +458,60 @@ class TestDaySimulation:
         assert state["last_applied"]["power"] is True, \
             "Lamp should be ON during morning_ramp"
 
+    def test_late_night_override_continues_past_midnight(self, monkeypatch, mock_lamp, fixed_weather):
+        """Manual-on at 23:29 keeps fading after midnight, then goes off when it expires."""
+        import controller.state as state_mod
+        ctrl = _wire(monkeypatch, mock_lamp, fixed_weather)
+
+        ctrl.run(now=_at(23, 28))
+        mock_lamp._state["on"] = True
+        ctrl.run(now=_at(23, 29))
+        until = state_mod.load_state()["late_night_override"]["until"]
+
+        brightness = []
+        for h, m in ((0, 0), (0, 30), (1, 0), (1, 20)):
+            ctrl.run(now=_at(h, m, day_offset=1))
+            state = state_mod.load_state()
+            assert state["last_applied"]["phase"] == "late_night_override"
+            assert state["last_applied"]["power"] is True
+            assert state["late_night_override"]["until"] == until
+            brightness.append(state["last_applied"]["profile"]["brightness"])
+        assert brightness == sorted(brightness, reverse=True)
+        assert brightness[-1] < brightness[0]
+
+        ctrl.run(now=_at(1, 30, day_offset=1))
+        la = state_mod.load_state()["last_applied"]
+        assert la["phase"] == "pre_morning"
+        assert la["power"] is False
+
+    def test_manual_on_after_midnight_starts_late_night_fade(self, monkeypatch, mock_lamp, fixed_weather):
+        """Manual-on during pre_morning holds across ticks instead of lasting one tick."""
+        import controller.state as state_mod
+        ctrl = _wire(monkeypatch, mock_lamp, fixed_weather)
+
+        ctrl.run(now=_at(0, 10))
+        mock_lamp._state["on"] = True
+        for m in (12, 14, 16):
+            ctrl.run(now=_at(0, m))
+            la = state_mod.load_state()["last_applied"]
+            assert la["phase"] == "late_night_override"
+            assert la["power"] is True
+
+    def test_manual_off_ends_late_night_fade(self, monkeypatch, mock_lamp, fixed_weather):
+        """Manual-off mid-fade clears the override, so later ticks leave the lamp off."""
+        import controller.state as state_mod
+        ctrl = _wire(monkeypatch, mock_lamp, fixed_weather)
+
+        ctrl.run(now=_at(0, 10))
+        mock_lamp._state["on"] = True
+        ctrl.run(now=_at(0, 12))
+        mock_lamp._state["on"] = False
+        for m in (14, 16, 18):
+            ctrl.run(now=_at(0, m))
+            state = state_mod.load_state()
+            assert state["late_night_override"] is None
+            assert state["last_applied"]["power"] is False
+
     def test_party_mode_auto_expires_and_controller_returns_to_phase(
         self, monkeypatch, mock_lamp, fixed_weather
     ):

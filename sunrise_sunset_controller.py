@@ -193,6 +193,8 @@ def run(now: Optional[datetime] = None) -> None:
     )
 
     if override == "manual_off":
+        # End the late-night fade, or the next tick would turn the lamp back on.
+        state["late_night_override"] = None
         if phase == "party_mode":
             # Manual-off during party is the "reset shortcut" — clear party, no DND
             state["party_mode"] = {"active": False}
