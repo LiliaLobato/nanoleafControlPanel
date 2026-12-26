@@ -49,6 +49,22 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
+# Effect mode
+# ---------------------------------------------------------------------------
+
+def _active_effect_name(state: dict) -> Optional[str]:
+    """Return the effect name if party_mode holds a Nanoleaf effect, else None.
+
+    Effect mode reuses the party_mode key with kind "effect". Party color
+    entries carry no "kind", so a missing key means the color path.
+    """
+    pm = state.get("party_mode") or {}
+    if pm.get("kind", "color") != "effect":
+        return None
+    return pm.get("effect") or "unknown"
+
+
+# ---------------------------------------------------------------------------
 # Cron orchestration
 # ---------------------------------------------------------------------------
 
@@ -254,23 +270,31 @@ def run(now: Optional[datetime] = None) -> None:
         return
 
     # --- Apply -----------------------------------------------------------
-    logger.debug(
-        "→ Sending color %s, power %s",
-        describe_color(effective_color),
-        "ON" if should_be_on else "OFF",
-    )
-    try:
-        ok = apply_profile(light, effective_color, should_be_on, light_state)
-    except Exception as exc:
-        handle_lamp_failure(state, now, config, exc)
-        save_state(state)
-        return
-    if not ok:
-        handle_lamp_failure(
-            state, now, config, NanoleafConnectionError("apply_profile failed"),
+    # Effect mode: the lamp is running a Nanoleaf effect selected by the CLI.
+    # Any color write would end it, so hold without touching the lamp. The
+    # state update below still runs so manual-OFF detection keeps working.
+    # When should_be_on is False (manual OFF, DND) the normal path runs.
+    effect_name = _active_effect_name(state) if phase == "party_mode" else None
+    if effect_name is not None and should_be_on:
+        logger.info("Effect mode active (%s) — holding, no lamp write", effect_name)
+    else:
+        logger.debug(
+            "→ Sending color %s, power %s",
+            describe_color(effective_color),
+            "ON" if should_be_on else "OFF",
         )
-        save_state(state)
-        return
+        try:
+            ok = apply_profile(light, effective_color, should_be_on, light_state)
+        except Exception as exc:
+            handle_lamp_failure(state, now, config, exc)
+            save_state(state)
+            return
+        if not ok:
+            handle_lamp_failure(
+                state, now, config, NanoleafConnectionError("apply_profile failed"),
+            )
+            save_state(state)
+            return
 
     # --- State update ----------------------------------------------------
     prev_power = last_applied.get("power")

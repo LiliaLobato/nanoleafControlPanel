@@ -20,6 +20,20 @@ Fully automate the Nanoleaf light using cronJobs in a Rasphberry Pi.
 ## Future features
 - Method to handle power consumption on large nanoleaf setups. The panels at the end of my setup flicker. (An earlier "current guard" that sparkle-scattered brightness to spread peak current was removed from the controller; the sparkle effect remains as dead code, reachable via `nanoleaf-cli preview sparkle`, in case it's worth revisiting.)
 
+## Effect mode
+Party mode, but with one of the effects already saved on the lamp (the ones you make in the Nanoleaf app) instead of a color. The effect stays on until the end time, then the schedule takes over again.
+
+```bash
+nanoleaf-cli effect list                                   # what's saved on the lamp, running one marked
+nanoleaf-cli effect apply "Northern Lights" --until 23:30  # --until defaults to party_default_end
+nanoleaf-cli effect stop
+```
+
+- Effect names come from the lamp, not from this repo. `effect list` shows what you can use.
+- There's no fade. The effect just runs until the end time.
+- `effect stop` clears effect mode and the lamp goes back to the schedule within one cron tick (about 2 min).
+- Turning the lamp off by hand, or the morning ramp, cancels it.
+
 ## Content
 __nanoleafLight__ and __nanoleafMicro__  are sub versions of the wrapper for the Nanoleaf OpenAPI. They provide the very basic functions available. 
 

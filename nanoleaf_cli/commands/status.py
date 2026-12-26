@@ -96,13 +96,18 @@ def run(args, now=None):
             latch = "none"
         print(f"  daytime     brightness {bri}%   manual: {latch}")
 
-    # Party mode
+    # Party mode (color) or effect mode; both share the party_mode key.
+    # Party color entries have no "kind", so default to "color".
     pm = state.get("party_mode", {})
     if pm.get("active"):
         ends_at = pm.get("ends_at")
-        fade = pm.get("fade_minutes", 0)
         end_str = parse_iso(ends_at).strftime("%H:%M") if ends_at else "?"
-        print(f"  party       ON — ends {end_str}, fade {fade} min")
+        if pm.get("kind", "color") == "effect":
+            name = pm.get("effect", "?")
+            print(f"  effect      ON — {name}, ends {end_str}")
+        else:
+            fade = pm.get("fade_minutes", 0)
+            print(f"  party       ON — ends {end_str}, fade {fade} min")
 
     # Late-night override
     late = state.get("late_night_override")

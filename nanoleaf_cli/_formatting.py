@@ -79,6 +79,14 @@ def confirm_party(
     print(", ".join(parts))
 
 
+def confirm_effect(name: str, ends_at: Optional[datetime]) -> None:
+    """Print a confirmation line when effect mode is activated."""
+    line = f"  ✓ Effect mode ON: {name}"
+    if ends_at is not None:
+        line += f" until {ends_at.strftime('%H:%M')}"
+    print(line)
+
+
 def print_error(msg: str, code: int = 1) -> None:
     """Print msg to stderr and exit with code."""
     print(f"error: {msg}", file=sys.stderr)
