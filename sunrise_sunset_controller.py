@@ -169,7 +169,8 @@ def run(now: Optional[datetime] = None) -> None:
     if not light_state:
         handle_lamp_failure(
             state, now, config,
-            NanoleafConnectionError("lamp unreachable — get_full_state returned empty"),
+            NanoleafConnectionError("lamp unreachable — get_full_state returned empty",
+                                    code=getattr(light, "last_error_code", None) or "error"),
         )
         save_state(state)
         return

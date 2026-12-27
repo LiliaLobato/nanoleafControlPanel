@@ -53,6 +53,7 @@ def _empty_state() -> dict:
         "weather_failure_state": {
             "consecutive_failures": 0,
             "last_failure_at": None,
+            "last_failure_code": None,
             "next_retry_at": None,
         },
         "last_error": None,
@@ -89,6 +90,7 @@ def load_state() -> dict:
     wfs = state["weather_failure_state"]
     wfs.setdefault("consecutive_failures", 0)
     wfs.setdefault("last_failure_at", None)
+    wfs.setdefault("last_failure_code", None)
     wfs.setdefault("next_retry_at", None)
 
     state.setdefault("party_mode", {"active": False})
@@ -255,6 +257,8 @@ def handle_lamp_failure(state: dict, now: datetime, config: Config, exc: Excepti
         "timestamp": now.isoformat(),
         "type": type(exc).__name__,
         "message": str(exc),
+        # Short cause for the CYD (timeout, refused, 401...); None when unknown.
+        "code": getattr(exc, "code", None),
     }
     schedule_len = len(schedule)
     failure_tag = f"{n}/{schedule_len}" if n <= schedule_len else f"{n} (max backoff)"

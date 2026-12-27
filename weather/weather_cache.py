@@ -96,11 +96,13 @@ def get_weather(state: dict, now: datetime, config: Config) -> Optional[OpenWeat
                 )
             failure["consecutive_failures"] = 0
             failure["last_failure_at"] = None
+            failure["last_failure_code"] = None
             failure["next_retry_at"] = None
             return weather
         except Exception as exc:
             failure["consecutive_failures"] += 1
             failure["last_failure_at"] = now.isoformat()
+            failure["last_failure_code"] = getattr(exc, "code", "error")
             n = failure["consecutive_failures"]
             schedule = config.backoff_schedule_minutes or [5]
             backoff_min = schedule[min(n - 1, len(schedule) - 1)]

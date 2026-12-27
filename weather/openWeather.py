@@ -21,7 +21,15 @@ from weather.noaa_solar import get_sun_azimuth as _noaa_azimuth
 
 # Condition codes that indicate reduced outdoor light
 class WeatherFetchError(Exception):
-    """Network or HTTP failure when calling the OpenWeather API."""
+    """Network or HTTP failure when calling the OpenWeather API.
+
+    code is a short cause for the CYD display: "timeout", "refused", "error",
+    "bad reply" or the HTTP status as text ("401" means the API key was rejected).
+    """
+
+    def __init__(self, message: str = "", code: str = "error"):
+        super().__init__(message)
+        self.code = code
 
 
 _ADVERSE_CODE_RANGES = [
@@ -150,8 +158,17 @@ class OpenWeatherLight:
             response.raise_for_status()
             return response.json()
         except requests.exceptions.RequestException as exc:
+            if isinstance(exc, requests.exceptions.HTTPError) and exc.response is not None:
+                code = str(exc.response.status_code)
+            elif isinstance(exc, requests.exceptions.Timeout):
+                code = "timeout"
+            elif isinstance(exc, requests.exceptions.ConnectionError):
+                code = "refused"
+            else:
+                code = "error"
             raise WeatherFetchError(
-                f"Weather API request failed (lat={self.latitude}, lon={self.longitude})"
+                f"Weather API request failed (lat={self.latitude}, lon={self.longitude})",
+                code=code,
             ) from exc
 
     def _init_from_raw(self, raw_data: dict[str, Any]) -> None:
@@ -168,7 +185,7 @@ class OpenWeatherLight:
             self.weather = Weather(raw_data)
         except KeyError as exc:
             raise WeatherFetchError(
-                f"Weather data missing expected field: {exc}"
+                f"Weather data missing expected field: {exc}", code="bad reply"
             ) from exc
 
     @classmethod

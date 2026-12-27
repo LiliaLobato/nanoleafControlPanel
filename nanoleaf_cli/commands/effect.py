@@ -20,7 +20,8 @@ def run_list(args, now=None):
     light = make_light()
     names = light.list_effects()
     if names is None:
-        print_error("could not read the effect list — check connection and auth token")
+        print_error("could not read the effect list — check connection and auth token",
+                    cause=getattr(light, "last_error_code", None))
         return
     if not names:
         print("  no effects saved on the lamp")
@@ -52,7 +53,8 @@ def run_apply(args, now=None):
     light = make_light()
     names = light.list_effects()
     if names is None:
-        print_error("could not read the effect list — check connection and auth token")
+        print_error("could not read the effect list — check connection and auth token",
+                    cause=getattr(light, "last_error_code", None))
         return
     name = _match_effect(args.name, names)
     if name is None:
@@ -62,11 +64,13 @@ def run_apply(args, now=None):
 
     if not light.get_power():
         if not light.power_on():
-            print_error("could not power on lamp — check connection and auth token")
+            print_error("could not power on lamp — check connection and auth token",
+                        cause=getattr(light, "last_error_code", None))
             return
 
     if not light.select_effect(name):
-        print_error(f"could not select effect {name!r} — effect mode not started")
+        print_error(f"could not select effect {name!r} — effect mode not started",
+                    cause=getattr(light, "last_error_code", None))
         return
 
     state = load_state()

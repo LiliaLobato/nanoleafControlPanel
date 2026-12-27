@@ -15,7 +15,8 @@ def run_on(args, now=None):
     if ok:
         print("  ✓ lamp on")
     else:
-        print_error("could not power on lamp — check connection and auth token")
+        print_error("could not power on lamp — check connection and auth token",
+                    cause=getattr(light, "last_error_code", None))
 
 
 def run_off(args, now=None):
@@ -24,7 +25,8 @@ def run_off(args, now=None):
     if ok:
         print("  ✓ lamp off")
     else:
-        print_error("could not power off lamp — check connection and auth token")
+        print_error("could not power off lamp — check connection and auth token",
+                    cause=getattr(light, "last_error_code", None))
 
 
 def run_info(args, now=None):

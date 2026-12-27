@@ -87,7 +87,13 @@ def confirm_effect(name: str, ends_at: Optional[datetime]) -> None:
     print(line)
 
 
-def print_error(msg: str, code: int = 1) -> None:
-    """Print msg to stderr and exit with code."""
+def print_error(msg: str, code: int = 1, cause: Optional[str] = None) -> None:
+    """Print msg to stderr and exit with code.
+
+    cause (a NanoleafError.code such as "timeout" or "401") goes on its own
+    "cause: ..." line so the CYD bridge can show it.
+    """
     print(f"error: {msg}", file=sys.stderr)
+    if cause:
+        print(f"cause: {cause}", file=sys.stderr)
     sys.exit(code)

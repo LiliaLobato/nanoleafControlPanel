@@ -27,7 +27,15 @@ _JSON_HEADERS = {"Content-Type": "application/json"}
 # ---------------------------------------------------------------------------
 
 class NanoleafError(Exception):
-    """Base class for all Nanoleaf errors."""
+    """Base class for all Nanoleaf errors.
+
+    code is a short cause for the CYD display: "timeout", "refused", "error",
+    "bad reply" or the HTTP status as text ("401").
+    """
+
+    def __init__(self, message: str = "", code: str = "error"):
+        super().__init__(message)
+        self.code = code
 
 
 class NanoleafConnectionError(NanoleafError):
@@ -49,6 +57,8 @@ class NanoleafRequestError(NanoleafError):
 class NanoleafLight:
     def __init__(self, name: str, ip: str, auth_token: str = "", port: int = 16021):
         self.name = name
+        # Cause of the last failed request (NanoleafError.code), None after a success.
+        self.last_error_code: Optional[str] = None
         self.ip = ip
         self.port = port
         self.auth_token = auth_token
@@ -83,23 +93,30 @@ class NanoleafLight:
         try:
             response = requests.request(method, url, **kwargs)
         except Timeout as exc:
-            raise NanoleafConnectionError(
-                f"Timeout connecting to {self.ip}:{self.port}"
-            ) from exc
+            raise self._fail(NanoleafConnectionError(
+                f"Timeout connecting to {self.ip}:{self.port}", code="timeout"
+            )) from exc
         except RequestsConnectionError as exc:
-            raise NanoleafConnectionError(
-                f"Connection refused by {self.ip}:{self.port}"
-            ) from exc
+            raise self._fail(NanoleafConnectionError(
+                f"Connection refused by {self.ip}:{self.port}", code="refused"
+            )) from exc
         except RequestException as exc:
-            raise NanoleafConnectionError(
+            raise self._fail(NanoleafConnectionError(
                 f"Request failed to {self.ip}:{self.port}"
-            ) from exc
+            )) from exc
 
         if response.status_code in (200, 204):
+            self.last_error_code = None
             return response
+        code = str(response.status_code)
         if response.status_code in (401, 403):
-            raise NanoleafAuthError(f"HTTP {response.status_code}: auth error")
-        raise NanoleafRequestError(f"HTTP {response.status_code}: {response.text[:200]}")
+            raise self._fail(NanoleafAuthError(f"HTTP {code}: auth error", code=code))
+        raise self._fail(NanoleafRequestError(f"HTTP {code}: {response.text[:200]}", code=code))
+
+    def _fail(self, exc: "NanoleafError") -> "NanoleafError":
+        """Remember the cause of a failed request (shown by the CLI and the CYD)."""
+        self.last_error_code = exc.code
+        return exc
 
     # ------------------------------------------------------------------
     # Info
@@ -156,11 +173,14 @@ class NanoleafLight:
                         result["panel_ids"] = self._panel_ids_from_info(info)
                     except (KeyError, TypeError):
                         result["panel_ids"] = []
+                self.last_error_code = None
                 return result
             except NanoleafAuthError as exc:
                 logger.warning("get_full_state: auth error (%s)", exc)
+                self.last_error_code = exc.code
                 return {}
-            except NanoleafConnectionError:
+            except NanoleafConnectionError as exc:
+                self.last_error_code = exc.code
                 if attempt < retries:
                     logger.debug(
                         "get_full_state: attempt %d/%d failed, retrying in %.0fs",
@@ -169,10 +189,12 @@ class NanoleafLight:
                     time.sleep(retry_delay)
                 else:
                     return {}
-            except NanoleafError:
+            except NanoleafError as exc:
+                self.last_error_code = exc.code
                 return {}
             except (KeyError, ValueError) as exc:
                 logger.warning("get_full_state: unexpected API response shape: %s", exc)
+                self.last_error_code = "bad reply"
                 return {}
         return {}
 
