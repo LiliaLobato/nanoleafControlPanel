@@ -34,6 +34,13 @@ nanoleaf-cli effect stop
 - `effect stop` clears effect mode and the lamp goes back to the schedule within one cron tick (about 2 min).
 - Turning the lamp off by hand, or the morning ramp, cancels it.
 
+## Failure causes
+When the lamp or the weather API fails, the controller keeps a short cause so other tools (the CYD display) can say what went wrong:
+
+- `state.json` `last_error.code`: `timeout`, `refused`, `error`, `bad reply`, or the lamp's HTTP status (`401` means the auth token was rejected).
+- `state.json` `weather_failure_state.last_failure_code`: same codes for OpenWeather (`401` means the API key was rejected). Cleared after a good fetch.
+- CLI commands that fail on the lamp print a second line, `cause: <code>`, on stderr.
+
 ## Updating the Pi
 After pushing to `main`, run this on the Pi:
 
