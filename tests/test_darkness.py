@@ -12,7 +12,7 @@ from weather.noaa_solar import get_sun_azimuth, get_sun_elevation
 from weather.openWeather import OpenWeatherLight, estimate_window_illuminance
 from controller.config import Config
 from controller.dateTime import current_season, season_dark_lux_setpoint
-from tests.conftest import _load_fixture, _make_instance, LAT, LON
+from tests.conftest import _load_fixture, _make_instance, LAT, LON, needs_location
 
 # Shared datetimes used across tests
 SUMMER_NOON_UTC = datetime(2025, 6, 21, 19, 0, 0, tzinfo=timezone.utc)
@@ -35,6 +35,7 @@ def _patched_instance(fixture_name, elevation, azimuth):
     return w
 
 
+@needs_location
 class TestSunAzimuth:
     """get_sun_azimuth returns sensible compass directions (deg clockwise from N)."""
 

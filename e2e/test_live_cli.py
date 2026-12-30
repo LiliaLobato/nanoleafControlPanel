@@ -31,6 +31,8 @@ from zoneinfo import ZoneInfo
 import pytest
 from dotenv import load_dotenv
 
+from tests.conftest import LAT, LON
+
 load_dotenv()
 
 RUN_E2E = os.environ.get("RUN_E2E", "").strip() == "1"
@@ -61,7 +63,7 @@ def _make_weather(sunrise_hour=5, sunrise_min=30, sunset_hour=20, fixture="clear
     today = datetime.now(tz=LOCAL_TZ)
     data["sys"]["sunrise"] = int(today.replace(hour=sunrise_hour, minute=sunrise_min, second=0).timestamp())
     data["sys"]["sunset"]  = int(today.replace(hour=sunset_hour,  minute=0, second=0).timestamp())
-    return OpenWeatherLight.from_cache(data, 0.0, 0.0)
+    return OpenWeatherLight.from_cache(data, LAT, LON)
 
 
 # ---------------------------------------------------------------------------

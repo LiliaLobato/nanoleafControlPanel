@@ -42,11 +42,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.conftest import MockLamp
+from tests.conftest import LAT, LON, MockLamp
 
 FIXTURES = Path(__file__).parent.parent / "tests" / "fixtures"
 LOCAL_TZ  = ZoneInfo("America/Los_Angeles")
-LAT, LON  = 0.0, 0.0
 
 
 # ---------------------------------------------------------------------------

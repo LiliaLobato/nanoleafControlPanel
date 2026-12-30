@@ -28,6 +28,8 @@ from zoneinfo import ZoneInfo
 import pytest
 from dotenv import load_dotenv
 
+from tests.conftest import LAT, LON
+
 load_dotenv()
 
 RUN_E2E = os.environ.get("RUN_E2E", "").strip() == "1"
@@ -35,7 +37,6 @@ pytestmark = pytest.mark.skipif(not RUN_E2E, reason="Set RUN_E2E=1 to run live c
 
 FIXTURES = Path(__file__).parent.parent / "tests" / "fixtures"
 LOCAL_TZ  = ZoneInfo("America/Los_Angeles")
-LAT, LON  = 0.0, 0.0
 
 
 # ---------------------------------------------------------------------------

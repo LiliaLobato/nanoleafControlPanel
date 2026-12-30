@@ -1,60 +1,53 @@
 """Tests for sun elevation calculation and Julian date helper."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from math import asin, atan2, cos, degrees, radians, sin
 
 import pytest
 
 from weather.noaa_solar import _julian_date
-from tests.conftest import _make_instance
+from tests.conftest import LAT, LON, _make_instance, needs_location
+
+
+def _almanac_elevation(t, lat, lon):
+    """Sun elevation by the Astronomical Almanac low precision formula, independent of noaa_solar."""
+    n = (t - datetime(2000, 1, 1, 12, tzinfo=timezone.utc)).total_seconds() / 86400
+    g = radians(357.528 + 0.9856003 * n)
+    ecl = radians(280.460 + 0.9856474 * n + 1.915 * sin(g) + 0.020 * sin(2 * g))
+    tilt = radians(23.439 - 4e-7 * n)
+    ra, dec = atan2(cos(tilt) * sin(ecl), cos(ecl)), asin(sin(tilt) * sin(ecl))
+    hour = radians((18.697374558 + 24.06570982441908 * n) % 24 * 15 + lon) - ra
+    return degrees(asin(sin(radians(lat)) * sin(dec) + cos(radians(lat)) * cos(dec) * cos(hour)))
+
+
+def _solar(year, month, day, hour):
+    """UTC time of a mean solar hour at the configured longitude."""
+    return datetime(year, month, day, tzinfo=timezone.utc) + timedelta(hours=hour - LON / 15)
 
 
 class TestSunElevation:
-    """Cross-check against known NOAA values.
-
-    Tolerance: +/- 0.5 deg as specified in the plan.
-    Reference values computed with the same NOAA formula for consistency.
-    """
+    """Cross-check against an independent formula, at the location in the local .env (0, 0 without one)."""
 
     def _make_weather(self):
         return _make_instance("clear.json")
 
-    @pytest.mark.parametrize("utc_dt, expected_elevation", [
-        # Summer solstice noon: Jun 21 2025 12:00 PDT = 19:00 UTC
-        (datetime(2025, 6, 21, 19, 0, 0, tzinfo=timezone.utc), 0.0),
-        # Winter solstice noon: Dec 21 2025 12:00 PST = 20:00 UTC
-        (datetime(2025, 12, 21, 20, 0, 0, tzinfo=timezone.utc), 0.0),
-        # Equinox dawn: Mar 20 2025 06:30 PDT = 13:30 UTC (below horizon)
-        (datetime(2025, 3, 20, 13, 30, 0, tzinfo=timezone.utc), 0.0),
-        # Equinox dusk: Sep 22 2025 19:00 PDT = Sep 23 02:00 UTC (near horizon)
-        (datetime(2025, 9, 23, 2, 0, 0, tzinfo=timezone.utc), 0.0),
-    ])
-    def test_known_elevations(self, utc_dt, expected_elevation):
-        w = self._make_weather()
-        elevation = w.get_sun_elevation(at=utc_dt)
-        assert abs(elevation - expected_elevation) < 0.5, (
-            f"Expected elevation ~{expected_elevation} deg at {utc_dt.isoformat()}, "
-            f"got {elevation:.2f} deg; NOAA formula result is outside 0.5 deg tolerance."
-        )
+    @pytest.mark.parametrize("day", [(2025, 3, 20), (2025, 6, 21), (2025, 9, 22), (2025, 12, 21)])
+    @pytest.mark.parametrize("hour", [0, 6, 9, 12, 15, 18])
+    def test_known_elevations(self, day, hour):
+        at = _solar(*day, hour)
+        elevation = self._make_weather().get_sun_elevation(at=at)
+        off = abs(elevation - _almanac_elevation(at, LAT, LON))
+        assert off < 0.5, f"{day} solar hour {hour}: NOAA formula is {off:.2f} deg off the independent one"
 
-    def test_summer_noon_is_highest(self):
-        """Summer noon should have the highest elevation of the four reference points."""
+    @needs_location
+    def test_noon_is_higher_in_local_summer(self):
         w = self._make_weather()
-        summer_noon = datetime(2025, 6, 21, 19, 0, 0, tzinfo=timezone.utc)
-        elev = w.get_sun_elevation(at=summer_noon)
-        assert elev > 60, (
-            f"Expected summer solstice noon elevation > 60 deg, "
-            f"got {elev:.2f} deg; check NOAA formula for summer solstice inputs."
-        )
+        june, december = (w.get_sun_elevation(at=_solar(2025, m, 21, 12)) for m in (6, 12))
+        assert (june > december) == (LAT > 0)
 
     def test_below_horizon_negative(self):
-        """Before sunrise, elevation should be negative."""
-        w = self._make_weather()
-        pre_dawn = datetime(2025, 3, 20, 13, 30, 0, tzinfo=timezone.utc)
-        elev = w.get_sun_elevation(at=pre_dawn)
-        assert elev < 0, (
-            f"Expected pre-dawn elevation to be negative (below horizon), "
-            f"got {elev:.2f} deg; check NOAA formula for before-sunrise time."
-        )
+        """At solar midnight on an equinox the sun is below the horizon."""
+        assert self._make_weather().get_sun_elevation(at=_solar(2025, 3, 20, 0)) < 0
 
     def test_rejects_naive_datetime(self):
         """Must raise ValueError for naive (non-tz-aware) datetime."""

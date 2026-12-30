@@ -4,14 +4,26 @@ import json
 from pathlib import Path
 
 import pytest
+from dotenv import dotenv_values
 
 from weather.openWeather import OpenWeatherLight
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
-# NOAA math coordinates; separate from fixture coord data.
-LAT = 0.0
-LON = 0.0
+
+def _env_location():
+    """(latitude, longitude) from the local .env, or None. Never write a real place in this repo."""
+    env = dotenv_values(Path(__file__).parent.parent / ".env")
+    try:
+        return float(env["OPENWEATHER_LATITUDE"]), float(env["OPENWEATHER_LONGITUDE"])
+    except (KeyError, TypeError, ValueError):   # no .env, or still the .env.example text
+        return None
+
+
+# 0, 0 is not a place, just numbers for the tests where the location does not matter.
+LAT, LON = _env_location() or (0.0, 0.0)
+needs_location = pytest.mark.skipif(
+    _env_location() is None, reason="copy .env.example to .env and set your location to run the sun angle tests")
 
 # Real-shaped 51-panel layout: ids 1-52 minus the Rhythm module (id 6). Matches
 # the production lamp so K-count and even-spacing exercise realistic ordering
